@@ -20,23 +20,29 @@ const routeSchema = z.object({
 })
 
 export function registerRoutes(app: H3): void {
-  // 全部路由，JOIN 供应商名
+  // 已启用供应商的路由，JOIN 供应商名（关闭的供应商不展示，行保留）
   app.get('/api/admin/routes', async (event) => {
     requireAdmin(event)
     return getDb(event).all<ModelRouteRow & { provider_name: string }>(
       `SELECT r.*, p.name AS provider_name FROM model_routes r
        JOIN providers p ON p.id = r.provider_id
+       WHERE p.enabled = 1
        ORDER BY r.model, r.priority`,
     )
   })
 
-  // 全量替换某模型的供应商优先级列表
+  // 全量替换某模型在已启用供应商上的优先级列表；关闭的供应商前端不可见，其路由行保留，
+  // 重新启用后恢复原配置
   app.put('/api/admin/routes', async (event) => {
     requireAdmin(event)
     const body = parseBody(routeSchema, await readBody(event))
     const db = getDb(event)
     // Db 接口无事务 API（D1 无同步事务），此处先删后插即可
-    await db.run(`DELETE FROM model_routes WHERE model = ?`, body.model)
+    await db.run(
+      `DELETE FROM model_routes
+       WHERE model = ? AND provider_id IN (SELECT id FROM providers WHERE enabled = 1)`,
+      body.model,
+    )
     for (const r of body.routes) {
       await db.run(
         `INSERT INTO model_routes (model, provider_id, priority, enabled, max_concurrency)

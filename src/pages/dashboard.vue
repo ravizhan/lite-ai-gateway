@@ -132,6 +132,11 @@ function fmtInt(n: number): string {
 function fmtCompact(n: number): string {
   return Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(n)
 }
+
+/** 统计卡宽度放不下 10 位以上的千分位整数，≥10 亿时改用紧凑写法（完整值见 title） */
+function fmtStatInt(n: number): string {
+  return n >= 1e9 ? fmtCompact(n) : fmtInt(n)
+}
 </script>
 
 <template>
@@ -162,7 +167,12 @@ function fmtCompact(n: number): string {
   </div>
   <div v-else class="grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-6">
     <StatCard :label="t('dashboard.requests')" :value="fmtInt(totals?.requests ?? 0)" icon="i-lucide-activity" />
-    <StatCard :label="t('dashboard.tokens')" :value="fmtInt(totals?.total_tokens ?? 0)" icon="i-lucide-hash" />
+    <StatCard
+      :label="t('dashboard.tokens')"
+      :value="fmtStatInt(totals?.total_tokens ?? 0)"
+      :title="fmtInt(totals?.total_tokens ?? 0)"
+      icon="i-lucide-hash"
+    />
     <StatCard :label="t('dashboard.costUsd')" :value="`$${(totals?.cost ?? 0).toFixed(4)}`" icon="i-lucide-dollar-sign" />
     <StatCard
       :label="t('dashboard.avgTtft')"

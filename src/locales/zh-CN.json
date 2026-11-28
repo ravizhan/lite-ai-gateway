@@ -58,7 +58,7 @@
     "last7Days": "最近 7 天",
     "last30Days": "最近 30 天",
     "requests": "请求数",
-    "tokens": "令牌数",
+    "tokens": "Token",
     "costUsd": "成本（美元）",
     "avgTtft": "平均 TTFT",
     "avgTps": "平均 TPS",

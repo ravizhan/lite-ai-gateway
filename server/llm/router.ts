@@ -105,7 +105,8 @@ export async function resolveExplicitRoute(
  * 解析模型对应的可用 provider 列表（enabled=1，按优先级升序）。
  * 优先查 model_routes（人工配置的路由）；该模型无路由配置时回退
  * models 表（自动发现/手动录入）中 enabled 的 provider；均无 → []。
- * 已有路由配置但全部 disabled 时不回退（用户显式关闭了所有开关）。
+ * 已启用供应商上有路由配置但全部 disabled 时不回退（用户显式关闭了所有开关）；
+ * 关闭的供应商的路由行视同不存在。
  */
 export async function resolveRoute(db: Db, model: string): Promise<RoutedProvider[]> {
   const routed = await db.all<RoutedProvider & { priority: number }>(
@@ -119,9 +120,11 @@ export async function resolveRoute(db: Db, model: string): Promise<RoutedProvide
     model,
   )
   if (routed.length > 0) return routed
-  // 该模型已有路由行（哪怕全部关闭）→ 不启用 models 表回退
+  // 该模型在已启用供应商上已有路由行（哪怕全部关闭）→ 不启用 models 表回退
   const configured = await db.get<{ c: number }>(
-    `SELECT COUNT(*) AS c FROM model_routes WHERE model = ?`,
+    `SELECT COUNT(*) AS c FROM model_routes r
+     JOIN providers p ON p.id = r.provider_id
+     WHERE r.model = ? AND p.enabled = 1`,
     model,
   )
   if (configured?.c) return []
@@ -134,5 +137,35 @@ export async function resolveRoute(db: Db, model: string): Promise<RoutedProvide
      ORDER BY p.id ASC`,
     model,
     model,
+  )
+}
+
+/**
+ * 重试耗尽后在路由中禁用 model/provider 组合。该模型尚无路由配置（走 models 表回退）时，
+ * 先把当前回退候选按顺序落成启用的路由行再禁用失败者：只写一条禁用行会让该模型变成
+ * 「已配置路由」，其余供应商随之失效。
+ */
+export async function disableRouteProvider(db: Db, model: string, providerId: number): Promise<void> {
+  const updated = await db.run(
+    `UPDATE model_routes SET enabled = 0 WHERE model = ? AND provider_id = ?`,
+    model,
+    providerId,
+  )
+  if (updated.changes > 0) return
+  const fallback = await resolveRoute(db, model)
+  for (const [i, provider] of fallback.entries()) {
+    await db.run(
+      `INSERT OR IGNORE INTO model_routes (model, provider_id, priority, enabled) VALUES (?, ?, ?, ?)`,
+      model,
+      provider.id,
+      i + 1,
+      provider.id === providerId ? 0 : 1,
+    )
+  }
+  await db.run(
+    `INSERT OR IGNORE INTO model_routes (model, provider_id, priority, enabled) VALUES (?, ?, ?, 0)`,
+    model,
+    providerId,
+    fallback.length + 1,
   )
 }

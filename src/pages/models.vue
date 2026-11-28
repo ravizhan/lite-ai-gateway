@@ -27,7 +27,8 @@ async function loadAll() {
       api<ModelWithProvider[]>('/api/admin/models'),
       api<RouteWithProvider[]>('/api/admin/routes'),
     ])
-    providers.value = p
+    // 关闭的供应商不参与模型目录/定价/路由（后端列表同样已过滤）
+    providers.value = p.filter((provider) => provider.enabled === 1)
     models.value = m
     routes.value = r
   } finally {

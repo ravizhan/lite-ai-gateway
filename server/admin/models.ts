@@ -41,7 +41,8 @@ export async function deleteModelRow(db: Db, row: ModelRow): Promise<void> {
 }
 
 export function registerModels(app: H3): void {
-  // 模型列表（可带 ?providerId= 过滤），JOIN 供应商名
+  // 模型列表，JOIN 供应商名：带 ?providerId= 时返回该供应商全部模型（供应商页用，无论启停）；
+  // 不带时只返回已启用供应商的模型（模型目录/定价/路由不展示已关闭的供应商）
   app.get('/api/admin/models', async (event) => {
     requireAdmin(event)
     const db = getDb(event)
@@ -57,6 +58,7 @@ export function registerModels(app: H3): void {
     return db.all<ModelRow & { provider_name: string }>(
       `SELECT m.*, p.name AS provider_name FROM models m
        JOIN providers p ON p.id = m.provider_id
+       WHERE p.enabled = 1
        ORDER BY p.id, m.model`,
     )
   })

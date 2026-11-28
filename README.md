@@ -186,7 +186,7 @@ curl http://localhost:8788/v1/chat/completions \
 | `POST /v1/chat/completions` | Chat Completions 中转，流式/非流式 |
 | `POST /v1/responses` | Responses API 中转，仅 `supports_responses=1` 的供应商 |
 | `POST /v1/embeddings` | Embedding 中转，可带 transform；路由不强制校验供应商类型 |
-| `GET /v1/models` | `model_routes` 中出现过的模型（含 disabled 路由）加 `models` 表中 enabled 的模型 |
+| `GET /v1/models` | 已启用供应商上 `model_routes` 中出现过的模型（含 disabled 路由）加 `models` 表中 enabled 的模型 |
 
 Chat Completions 流式请求需带 `stream_options.include_usage: true`，网关从响应尾部读取 usage。Responses 无需这个参数，网关增量提取 `response.completed`、`response.incomplete` 或 `response.failed` 中的 `response.usage`，不缓存完整输出，也不受结束事件大小超过 64 KiB 的限制。两种协议都原样透传响应字节；上游没有返回 usage 时，token 用量和成本记为 0。
 
@@ -196,9 +196,17 @@ Chat Completions 流式请求需带 `stream_options.include_usage: true`，网�
 
 但 `model_routes` 里存在这个模型的行时，哪怕那些行全是 disabled，也不再回退，直接返回 404。
 
+关闭供应商后，它的模型、价格和路由不再出现在后台「模型与价格」的三个标签页，也不参与路由和 `/v1/models`，这些行仍保留在数据库里，重新启用供应商即恢复。保存路由只替换已启用供应商的行，关闭的供应商原有的路由配置不受影响。
+
+#### 失败重试与切换
+
+供应商失败指网络错误或超时、5xx、除 400/413/422 以外的 4xx（如 401、403、404、429），以及非流式响应体读取失败或流式响应没有 body。出现供应商失败时，网关在同一供应商上阻塞重试 3 次，间隔 0.5、1、2 秒，每次失败都写一条带 `attempt N/4` 的失败日志；4 次都失败后，网关在路由中把这个模型/供应商组合设为 disabled，然后转向下一级供应商，整个过程不向客户端返回错误。所有候选都失败时才返回 502 `all providers failed`。模型原本没有路由配置时，禁用前会先把当前回退候选按顺序写成启用的路由行，避免只剩一条禁用行导致其余供应商一并失效。被禁用的组合需要在后台「路由」里手动重新启用。
+
+400、413、422 被视为请求本身的问题，原样透传给客户端，不重试也不禁用路由。流式响应开始转发后不再重试或切换。客户端在重试期间断开时网关停止重试，返回 499，不禁用路由。非流式请求的 `timeout_ms` 按单次尝试计算，所以最坏等待时间约为 4 倍超时加 3.5 秒退避，再乘以候选供应商数。
+
 #### 指定供应商
 
-把 `model` 写成「供应商名称/模型名称」，请求就跳过路由，锁定这家供应商，上游 `model` 改写成后面的模型名。这次请求跳过亲和性和优先级，失败不切换供应商；供应商、已登记模型和对应的路由仍须启用，协议支持和并发上限照常生效。
+把 `model` 写成「供应商名称/模型名称」，请求就跳过路由，锁定这家供应商，上游 `model` 改写成后面的模型名。这次请求跳过亲和性和优先级，失败照常重试 3 次，但不切换供应商，也不禁用路由；供应商、已登记模型和对应的路由仍须启用，协议支持和并发上限照常生效。
 
 ```json
 {
@@ -260,7 +268,7 @@ CREATE TABLE IF NOT EXISTS llm_cache_watch (
 
 `timeout_ms` 只对非流式 chat/responses、embedding 和模型发现/测试生效。流式 chat/responses 不套上游超时，卡住的长流不会被中止，也不会因此切换供应商。
 
-在途并发用租约控制，TTL 10 分钟，每 3 分钟续租，租约存在数据库里，跨进程也安全。供应商级和路由级（model/provider 组合）两个限额都为 0 时不启用租约。chat/responses 并发满时不排队，逐个尝试候选供应商，全满返回 429；embedding 最多排队 5 秒；租约丢失返回 503。被会话亲和性粘住的供应商并发满时立即返回 429，出现可重试失败（网络错误或 5xx）则作废这次绑定，后续请求重新按优先级选择。
+在途并发用租约控制，TTL 10 分钟，每 3 分钟续租，租约存在数据库里，跨进程也安全。供应商级和路由级（model/provider 组合）两个限额都为 0 时不启用租约。chat/responses 并发满时不排队，逐个尝试候选供应商，全满返回 429；embedding 最多排队 5 秒；租约丢失返回 503。重试期间一直占用同一份租约。被会话亲和性粘住的供应商并发满时立即返回 429，重试耗尽后作废这次绑定，后续请求重新按优先级选择。
 
 #### Embedding 变换
 

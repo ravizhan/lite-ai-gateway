@@ -14,14 +14,18 @@ export function registerLlm(app: H3): void {
   app.post('/v1/responses', relayResponses)
   app.post('/v1/embeddings', relayEmbeddings)
 
-  // 网关模型列表（仅对外 id）：model_routes 出现过的模型名 ∪ models 表 enabled 行的
-  // 对外 id（alias 优先；禁用模型与映射前的原始模型名均不暴露，UNION 去重）
+  // 网关模型列表（仅对外 id）：已启用供应商上 model_routes 出现过的模型名 ∪ models 表 enabled 行的
+  // 对外 id（alias 优先；禁用模型、关闭的供应商与映射前的原始模型名均不暴露，UNION 去重）
   app.get('/v1/models', async (event) => {
     const db = getDb(event)
     const rows = await db.all<{ model: string }>(
-      `SELECT model FROM model_routes
+      `SELECT r.model FROM model_routes r
+       JOIN providers p ON p.id = r.provider_id
+       WHERE p.enabled = 1
        UNION
-       SELECT COALESCE(NULLIF(alias, ''), model) FROM models WHERE enabled = 1`,
+       SELECT COALESCE(NULLIF(m.alias, ''), m.model) FROM models m
+       JOIN providers p ON p.id = m.provider_id
+       WHERE m.enabled = 1 AND p.enabled = 1`,
     )
     const data = rows.map((r) => ({
       id: r.model,

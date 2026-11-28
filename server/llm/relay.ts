@@ -25,15 +25,22 @@ import { createSseTap } from './sse-tap.ts'
 import { detectCacheAnomaly } from './cache-watch.ts'
 import {
   MAX_DETAIL_BODY,
+  callWithRetries,
   cancelBody,
+  clientClosedRequest,
   concatDetailChunks,
   concurrencyStateUnavailable,
   detailText,
+  disableExhaustedProvider,
+  errorMessage,
+  isProviderFailureStatus,
   readBodyText,
   readRelayRequestBody,
   resolveRelayRoute,
   routingStateUnavailable,
   trackPermit,
+  upstreamFailed,
+  type UpstreamAttempt,
 } from './relay-support.ts'
 
 interface RelayOpts {
@@ -65,6 +72,14 @@ interface LogEntry {
 
 /** 首字耗时超过该值的流式请求记录请求/响应正文（非流式 TTFT 即整体耗时，不按此记录） */
 const SLOW_TTFT_MS = 5000
+
+/** 一次上游尝试的可交付结果：非流式 2xx 已读完 buf；流式 2xx 保证 res.body 非空；透传 4xx 未读 body */
+interface RelayAttempt {
+  res: Response
+  upstreamStart: number
+  buf: ArrayBuffer | null
+  bodyAt: number
+}
 
 /**
  * 写一条 llm_logs（单条 INSERT，D1 子请求预算内）。
@@ -162,10 +177,13 @@ export async function relayResponses(event: H3Event): Promise<Response> {
 }
 
 /**
- * LLM 中转核心。失败切换规则（锁定）：
- * - 仅「网络错误/超时 或 5xx」且「尚未转发任何字节」时切换下一 provider；
- * - 4xx（含 401/403/404/429）直接透传不重试；
- * - 流式一旦开始转发即不再切换（中途断流由 sse-tap 记 error 日志）。
+ * LLM 中转核心。失败处理规则：
+ * - 供应商失败（网络错误/超时、5xx、除 400/413/422 外的 4xx、非流式读 body 失败、流式空 body）
+ *   在同一供应商上阻塞重试 3 次，每次失败记一条日志；仍失败则在路由中禁用该 model/provider
+ *   组合（显式指定供应商的请求除外）并切换下一 provider，期间不向客户端返回错误；
+ * - 400/413/422 视为请求本身的问题，直接透传不重试；
+ * - 流式一旦开始转发即不再切换（中途断流由 sse-tap 记 error 日志）；
+ * - 客户端在重试期间断开则停止，不禁用路由。
  */
 async function relay(event: H3Event, opts: RelayOpts): Promise<Response> {
   // 认证由父级 app.ts 挂载的 app.use('/v1/**', apiKeyMw) 完成（见 server/auth.ts requireApiKey），
@@ -382,8 +400,6 @@ async function relay(event: H3Event, opts: RelayOpts): Promise<Response> {
       }
     }
 
-    const leaseSignal = AbortSignal.any([event.req.signal, permit.signal])
-    const signal = stream ? leaseSignal : upstreamTimeout(provider, leaseSignal)
     triedProviderIds.add(provider.id)
     attemptedUpstream = true
 
@@ -392,70 +408,71 @@ async function relay(event: H3Event, opts: RelayOpts): Promise<Response> {
       provider.upstream_model === requestedModel
         ? rawBody
         : new TextEncoder().encode(JSON.stringify({ ...body, model: provider.upstream_model }))
-    let res: Response | null = null
-    let fetchErr: string | null = null
-    // TTFT 计时起点：从发起上游连接起算；此前的 body 解析、路由、并发租约等网关内部处理不计入
-    const upstreamStart = performance.now()
-    try {
-      res = await fetch(provider.base_url + opts.path, {
-        method: 'POST',
-        headers: {
-          authorization: `Bearer ${provider.api_key}`,
-          'content-type': 'application/json',
-          'accept-encoding': 'identity',
-        },
-        body: upstreamBody,
-        signal,
-      })
-    } catch (err) {
-      fetchErr = err instanceof Error ? err.message : String(err)
+    const leaseSignal = AbortSignal.any([event.req.signal, permit.signal])
+
+    const attempt = async (): Promise<UpstreamAttempt<RelayAttempt>> => {
+      // TTFT 计时起点：从发起上游连接起算；此前的 body 解析、路由、并发租约、重试等待不计入
+      const upstreamStart = performance.now()
+      let res: Response
+      try {
+        res = await fetch(provider.base_url + opts.path, {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${provider.api_key}`,
+            'content-type': 'application/json',
+            'accept-encoding': 'identity',
+          },
+          body: upstreamBody,
+          // 超时按次计：每次重试重新起算
+          signal: stream ? leaseSignal : upstreamTimeout(provider, leaseSignal),
+        })
+      } catch (err) {
+        return upstreamFailed(502, `${provider.name}: ${errorMessage(err)}`)
+      }
+      if (permit.signal.aborted) {
+        await cancelBody(res.body)
+        return { kind: 'leaseLost' }
+      }
+      if (isProviderFailureStatus(res.status)) {
+        return upstreamFailed(res.status, `${provider.name}: ${res.status}`, await readBodyText(res.body))
+      }
+      if (res.status >= 400 || stream) {
+        if (res.status < 400 && !res.body) return upstreamFailed(502, `${provider.name}: empty response body`)
+        return { kind: 'response', value: { res, upstreamStart, buf: null, bodyAt: 0 } }
+      }
+      try {
+        const buf = await res.arrayBuffer()
+        return { kind: 'response', value: { res, upstreamStart, buf, bodyAt: performance.now() } }
+      } catch (err) {
+        return upstreamFailed(502, `${provider.name}: ${errorMessage(err)}`)
+      }
     }
 
-    if (!res) {
-      const leaseLost = permit.signal.aborted
-      await permit.release()
-      if (leaseLost) return logLeaseLost(provider)
-
-      await insertLog(event, {
+    const result = await callWithRetries(event, permit, attempt, (failure, label) =>
+      insertLog(event, {
         ...base,
         providerId: provider.id,
         providerName: provider.name,
-        status: 502,
+        status: failure.status,
         durationMs: Math.round(performance.now() - t0),
-        error: sanitizeError(`${provider.name}: ${fetchErr}`),
+        error: sanitizeError(`${failure.error} (${label})`),
         reqBody: clientReqBody,
-      })
-      const stateError = await invalidateOwnedBinding(provider.id)
-      if (stateError) return stateError
-      continue
-    }
-
-    if (permit.signal.aborted) {
-      await cancelBody(res.body)
+        respBody: failure.respBody,
+      }),
+    )
+    if (result.kind === 'leaseLost') {
       await permit.release()
       return logLeaseLost(provider)
     }
-
-    if (res.status >= 500) {
-      const respBody = await readBodyText(res.body)
-      const leaseLost = permit.signal.aborted
+    if (result.kind === 'failed') {
       await permit.release()
-      if (leaseLost) return logLeaseLost(provider)
-
-      await insertLog(event, {
-        ...base,
-        providerId: provider.id,
-        providerName: provider.name,
-        status: res.status,
-        durationMs: Math.round(performance.now() - t0),
-        error: sanitizeError(`${provider.name}: ${res.status}`),
-        reqBody: clientReqBody,
-        respBody,
-      })
-      const stateError = await invalidateOwnedBinding(provider.id)
+      if (event.req.signal.aborted) return clientClosedRequest()
+      const stateError =
+        (await invalidateOwnedBinding(provider.id)) ?? (await disableExhaustedProvider(db, route, provider.id))
       if (stateError) return stateError
       continue
     }
+    const { res, upstreamStart } = result.value
 
     if (res.status >= 400) {
       // 4xx 响应必带 body 流：无 body 的上游状态码只有 101/204/205/304
@@ -489,33 +506,10 @@ async function relay(event: H3Event, opts: RelayOpts): Promise<Response> {
     }
 
     if (!stream) {
-      let buf: ArrayBuffer | null = null
-      let bodyError: string | null = null
-      let bodyAt = 0
-      try {
-        buf = await res.arrayBuffer()
-        bodyAt = performance.now()
-      } catch (err) {
-        bodyError = err instanceof Error ? err.message : String(err)
-      } finally {
-        await permit.release()
-      }
-
+      const buf = result.value.buf as ArrayBuffer
+      const bodyAt = result.value.bodyAt
+      await permit.release()
       if (permit.signal.aborted) return logLeaseLost(provider)
-      if (!buf) {
-        await insertLog(event, {
-          ...base,
-          providerId: provider.id,
-          providerName: provider.name,
-          status: 502,
-          durationMs: Math.round(performance.now() - t0),
-          error: sanitizeError(`${provider.name}: ${bodyError}`),
-          reqBody: clientReqBody,
-        })
-        const stateError = await invalidateOwnedBinding(provider.id)
-        if (stateError) return stateError
-        continue
-      }
 
       let usageRaw: unknown = null
       try {
@@ -559,29 +553,16 @@ async function relay(event: H3Event, opts: RelayOpts): Promise<Response> {
       })
     }
 
-    if (!res.body) {
-      await permit.release()
-      await insertLog(event, {
-        ...base,
-        providerId: provider.id,
-        providerName: provider.name,
-        status: 502,
-        durationMs: Math.round(performance.now() - t0),
-        error: sanitizeError(`${provider.name}: empty response body`),
-        reqBody: clientReqBody,
-      })
-      const stateError = await invalidateOwnedBinding(provider.id)
-      if (stateError) return stateError
-      continue
-    }
+    // attempt 已保证流式 2xx 的 body 非空
+    const source = res.body as ReadableStream<Uint8Array>
     if (permit.signal.aborted) {
-      await cancelBody(res.body)
+      await cancelBody(source)
       await permit.release()
       return logLeaseLost(provider)
     }
 
     // tap owns source.pipeTo(writable); permit release happens before billing/logging I/O.
-    const tap = createSseTap(opts.protocol, res.body)
+    const tap = createSseTap(opts.protocol, source)
     const headers = new Headers(res.headers)
     headers.delete('content-length')
     const out = new Response(tap.stream.readable, {

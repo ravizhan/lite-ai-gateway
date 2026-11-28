@@ -9,13 +9,20 @@ import { acquireQueuedConcurrency, type ConcurrencyPermit } from './concurrency.
 import type { RoutedProvider } from './router.ts'
 import { normalizeEmbeddingUsage, type NormalizedUsage } from './usage.ts'
 import {
+  callWithRetries,
   cancelBody,
+  clientClosedRequest,
   concurrencyStateUnavailable,
   detailText,
+  disableExhaustedProvider,
+  errorMessage,
+  isProviderFailureStatus,
   readBodyText,
   readRelayRequestBody,
   resolveRelayRoute,
   trackPermit,
+  upstreamFailed,
+  type UpstreamAttempt,
 } from './relay-support.ts'
 
 interface EmbeddingLogEntry {
@@ -153,90 +160,64 @@ export async function relayEmbeddings(event: H3Event): Promise<Response> {
     }
 
     const leaseSignal = AbortSignal.any([event.req.signal, permit.signal])
-    let res: Response | null = null
-    let fetchError: string | null = null
-    // TTFT 计时起点：从发起上游连接起算；此前的路由、并发排队、transform 等内部处理不计入
-    const upstreamStart = performance.now()
-    try {
-      res = await fetch(provider.base_url + '/embeddings', {
-        method: 'POST',
-        headers: {
-          authorization: `Bearer ${provider.api_key}`,
-          'content-type': 'application/json',
-          'accept-encoding': 'identity',
-        },
-        body: upstreamBody,
-        signal: upstreamTimeout(provider, leaseSignal),
-      })
-    } catch (error) {
-      fetchError = error instanceof Error ? error.message : String(error)
+    const attempt = async (): Promise<
+      UpstreamAttempt<{ res: Response; buf: ArrayBuffer; upstreamStart: number; bodyAt: number }>
+    > => {
+      // TTFT 计时起点：从发起上游连接起算；此前的路由、并发排队、transform、重试等待不计入
+      const upstreamStart = performance.now()
+      let res: Response
+      try {
+        res = await fetch(provider.base_url + '/embeddings', {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${provider.api_key}`,
+            'content-type': 'application/json',
+            'accept-encoding': 'identity',
+          },
+          body: upstreamBody,
+          signal: upstreamTimeout(provider, leaseSignal),
+        })
+      } catch (error) {
+        return upstreamFailed(502, `${provider.name}: ${errorMessage(error)}`)
+      }
+      if (permit.signal.aborted) {
+        await cancelBody(res.body)
+        return { kind: 'leaseLost' }
+      }
+      if (isProviderFailureStatus(res.status)) {
+        return upstreamFailed(res.status, `${provider.name}: ${res.status}`, await readBodyText(res.body))
+      }
+      try {
+        const buf = await res.arrayBuffer()
+        return { kind: 'response', value: { res, buf, upstreamStart, bodyAt: performance.now() } }
+      } catch (error) {
+        return upstreamFailed(502, `${provider.name}: ${errorMessage(error)}`)
+      }
     }
 
-    if (!res) {
-      const leaseLost = permit.signal.aborted
-      await permit.release()
-      if (leaseLost) return logLeaseLost(provider)
-      await insertLog(event, {
+    const result = await callWithRetries(event, permit, attempt, (failure, label) =>
+      insertLog(event, {
         ...base,
         providerId: provider.id,
         providerName: provider.name,
-        status: 502,
+        status: failure.status,
         durationMs: Math.round(performance.now() - t0),
-        error: sanitizeError(`${provider.name}: ${fetchError}`),
+        error: sanitizeError(`${failure.error} (${label})`),
         reqBody: clientReqBody,
-      })
+        respBody: failure.respBody,
+      }),
+    )
+    const leaseLost = result.kind === 'leaseLost' || permit.signal.aborted
+    await permit.release()
+    if (leaseLost) return logLeaseLost(provider)
+    if (result.kind === 'failed') {
+      if (event.req.signal.aborted) return clientClosedRequest()
+      const stateError = await disableExhaustedProvider(db, route, provider.id)
+      if (stateError) return stateError
       continue
     }
-
-    if (permit.signal.aborted) {
-      await cancelBody(res.body)
-      await permit.release()
-      return logLeaseLost(provider)
-    }
-
-    if (res.status >= 500) {
-      const respBody = await readBodyText(res.body)
-      const leaseLost = permit.signal.aborted
-      await permit.release()
-      if (leaseLost) return logLeaseLost(provider)
-      await insertLog(event, {
-        ...base,
-        providerId: provider.id,
-        providerName: provider.name,
-        status: res.status,
-        durationMs: Math.round(performance.now() - t0),
-        error: sanitizeError(`${provider.name}: ${res.status}`),
-        reqBody: clientReqBody,
-        respBody,
-      })
-      continue
-    }
-
-    let responseBuffer: ArrayBuffer | null = null
-    let responseError: string | null = null
-    let bodyAt = 0
-    try {
-      responseBuffer = await res.arrayBuffer()
-      bodyAt = performance.now()
-    } catch (error) {
-      responseError = error instanceof Error ? error.message : String(error)
-    } finally {
-      await permit.release()
-    }
-
-    if (permit.signal.aborted) return logLeaseLost(provider)
-    if (!responseBuffer) {
-      await insertLog(event, {
-        ...base,
-        providerId: provider.id,
-        providerName: provider.name,
-        status: 502,
-        durationMs: Math.round(performance.now() - t0),
-        error: sanitizeError(`${provider.name}: ${responseError}`),
-        reqBody: clientReqBody,
-      })
-      continue
-    }
+    if (result.kind !== 'response') continue
+    const { res, buf: responseBuffer, upstreamStart, bodyAt } = result.value
 
     const headers = new Headers(res.headers)
     headers.delete('content-length')

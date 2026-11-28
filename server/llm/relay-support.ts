@@ -3,6 +3,7 @@ import { gatewayError } from '../../shared/api.ts'
 import type { Db } from '../db/types.ts'
 import type { ConcurrencyPermit } from './concurrency.ts'
 import {
+  disableRouteProvider,
   resolveExplicitRoute,
   resolveRoute,
   type RouteProtocol,
@@ -20,6 +21,95 @@ export function routingStateUnavailable(): Response {
 
 export function concurrencyStateUnavailable(): Response {
   return gatewayError(503, 'concurrency state unavailable', 'api_error')
+}
+
+/** 客户端在重试期间断开：不再切换供应商，也不把这次失败算到供应商头上 */
+export function clientClosedRequest(): Response {
+  return gatewayError(499, 'client closed request', 'api_error')
+}
+
+/** 同一供应商首次失败后的阻塞重试次数（总尝试 = 1 + UPSTREAM_RETRIES） */
+export const UPSTREAM_RETRIES = 3
+const RETRY_DELAYS_MS = [500, 1000, 2000]
+
+export interface UpstreamFailure {
+  status: number
+  error: string
+  respBody: string | null
+}
+
+export type UpstreamAttempt<T> =
+  | { kind: 'response'; value: T }
+  | ({ kind: 'failed' } & UpstreamFailure)
+  | { kind: 'leaseLost' }
+
+export function upstreamFailed(status: number, error: string, respBody: string | null = null): UpstreamAttempt<never> {
+  return { kind: 'failed', status, error, respBody }
+}
+
+export function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err)
+}
+
+/**
+ * 上游状态码是否算供应商失败（参与重试与路由禁用）：5xx 与除 400/413/422 外的 4xx。
+ * 400/413/422 是请求本身的问题，换供应商也会失败，原样透传给客户端，不禁用路由。
+ */
+export function isProviderFailureStatus(status: number): boolean {
+  if (status >= 500) return true
+  return status >= 400 && status !== 400 && status !== 413 && status !== 422
+}
+
+function delay(ms: number, signal: AbortSignal): Promise<void> {
+  // tsconfig.server.json 的 lib 不含 Promise.withResolvers（ES2024），用 executor 形式
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', done)
+      resolve()
+    }
+    const timer = setTimeout(done, ms)
+    signal.addEventListener('abort', done, { once: true })
+  })
+}
+
+/**
+ * 在同一供应商、同一并发租约上阻塞重试：attempt 返回 failed 时记一条失败日志，按 0.5/1/2 秒
+ * 退避后重试，最多 UPSTREAM_RETRIES 次。租约丢失立即返回 leaseLost；客户端断开时停止重试并
+ * 返回最后一次失败。返回 failed 表示重试已耗尽，由调用方禁用路由并切换下一供应商。
+ */
+export async function callWithRetries<T>(
+  event: H3Event,
+  permit: ConcurrencyPermit,
+  attempt: () => Promise<UpstreamAttempt<T>>,
+  logFailure: (failure: UpstreamFailure, label: string) => Promise<void>,
+): Promise<UpstreamAttempt<T>> {
+  const waitSignal = AbortSignal.any([event.req.signal, permit.signal])
+  for (let n = 1; ; n++) {
+    const result = await attempt()
+    if (result.kind !== 'failed') return result
+    if (permit.signal.aborted) return { kind: 'leaseLost' }
+    await logFailure(result, `attempt ${n}/${UPSTREAM_RETRIES + 1}`)
+    if (n > UPSTREAM_RETRIES || event.req.signal.aborted) return result
+    await delay(RETRY_DELAYS_MS[n - 1]!, waitSignal)
+    if (permit.signal.aborted) return { kind: 'leaseLost' }
+    if (event.req.signal.aborted) return result
+  }
+}
+
+/** 重试耗尽后的路由处置：显式指定供应商的请求不改路由，其余禁用该 model/provider 组合 */
+export async function disableExhaustedProvider(
+  db: Db,
+  route: ResolvedRoute,
+  providerId: number,
+): Promise<Response | null> {
+  if (route.explicitSelection) return null
+  try {
+    await disableRouteProvider(db, route.model, providerId)
+  } catch {
+    return routingStateUnavailable()
+  }
+  return null
 }
 
 export async function cancelBody(body: ReadableStream<Uint8Array> | null): Promise<void> {

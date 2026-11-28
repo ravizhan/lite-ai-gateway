@@ -1,5 +1,5 @@
 <script setup lang="ts">
-defineProps<{ label: string; value: string | number; icon?: string }>()
+defineProps<{ label: string; value: string | number; icon?: string; title?: string }>()
 </script>
 
 <template>
@@ -8,6 +8,6 @@ defineProps<{ label: string; value: string | number; icon?: string }>()
       <span class="truncate text-xs font-medium tracking-wide text-(--ui-text-muted) uppercase">{{ label }}</span>
       <UIcon v-if="icon" :name="icon" class="size-4 shrink-0 text-(--ui-text-dimmed)" />
     </div>
-    <div class="mt-2 truncate text-2xl font-semibold tabular-nums text-(--ui-text-highlighted)">{{ value }}</div>
+    <div class="mt-2 truncate text-2xl font-semibold tabular-nums text-(--ui-text-highlighted)" :title="title">{{ value }}</div>
   </UCard>
 </template>

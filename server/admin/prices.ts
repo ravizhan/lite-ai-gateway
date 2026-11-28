@@ -16,10 +16,15 @@ const priceSchema = z.object({
 })
 
 export function registerPrices(app: H3): void {
-  // 全部价格行
+  // 已启用供应商的价格行（关闭的供应商连同价格一起隐藏，配置保留）
   app.get('/api/admin/prices', async (event) => {
     requireAdmin(event)
-    return getDb(event).all<PriceRow>(`SELECT * FROM prices ORDER BY model, provider_id`)
+    return getDb(event).all<PriceRow>(
+      `SELECT pr.* FROM prices pr
+       JOIN providers p ON p.id = pr.provider_id
+       WHERE p.enabled = 1
+       ORDER BY pr.model, pr.provider_id`,
+    )
   })
 
   // 新建价格由 schema 的 AFTER INSERT 触发器补算未定价日志；冲突更新只影响之后的日志。
