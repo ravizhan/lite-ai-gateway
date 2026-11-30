@@ -2,6 +2,8 @@ import { readFile, stat } from 'node:fs/promises'
 import { dirname, join, normalize } from 'node:path'
 import { isSea } from 'node:sea'
 import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
+import { brotliCompress, constants as zlibConstants } from 'node:zlib'
 import { serveStatic } from 'h3'
 import { serve } from 'h3/node'
 import { createApp } from './app.ts'
@@ -9,6 +11,7 @@ import { setNodeDb } from './db/index.ts'
 import { createNodeDb } from './db/node.ts'
 import { ensureIncrementalVacuum, ensureSchema, scheduleIncrementalVacuum } from './db/bootstrap.ts'
 import { installNodeMcpBindings } from './mcp/bindings-node.ts'
+import { setLogBodyCompressor } from './lib/log-body.ts'
 
 // 加载 .env（Node 20.6+；文件不存在则忽略）
 try {
@@ -36,6 +39,18 @@ scheduleIncrementalVacuum(db)
 // Node 端注入 MCP 传输层（stdio/SSE 上游 + Node SSE 端点），必须在 createApp 前完成：
 // registerMcp 在 createApp 内同步调用 getNodeMcpBindings()。
 installNodeMcpBindings()
+
+// Node 端日志正文用 brotli quality 9（Workers 受 CPU 时间限制，保持 CompressionStream 默认 quality 5）
+const brotli = promisify(brotliCompress)
+setLogBodyCompressor((text) =>
+  brotli(text, {
+    params: {
+      [zlibConstants.BROTLI_PARAM_QUALITY]: 9,
+      [zlibConstants.BROTLI_PARAM_MODE]: zlibConstants.BROTLI_MODE_TEXT,
+      [zlibConstants.BROTLI_PARAM_SIZE_HINT]: Buffer.byteLength(text),
+    },
+  }),
+)
 
 const app = await createApp('node')
 

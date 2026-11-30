@@ -237,7 +237,9 @@ chat 和 responses（含流式）用实际响应那家供应商的价格，故�
 
 `llm_logs` 只为三类请求保存 `req_body`/`resp_body`：失败请求、缓存率异常请求，以及 TTFT 超过 5 秒的流式 chat/responses 请求。非流式请求的 TTFT 就是完整响应到达时间，不按这个条件记录；embeddings 只在失败时保存正文。响应体最多保存前 256KB，流式请求保存原始 SSE 字节。其余成功请求不保存正文。
 
-`llm_logs` 的 `req_body`/`resp_body` 和 `mcp_logs` 的 `request_body`/`response_body` 落库前先把 base64 data URI 的数据部分替换成 `[omitted N chars]` 占位符（保留 MIME 类型和原长度），再 gzip 压缩成 BLOB。日志列表接口不返回正文，正文只在 `GET /api/admin/logs/:id` 和 `GET /api/admin/mcp/logs/:id` 详情里解压返回。图片等内联二进制因此无法从日志还原。升级前写入的未压缩 TEXT 正文照常可读，无需迁移。
+`llm_logs` 的 `req_body`/`resp_body` 和 `mcp_logs` 的 `request_body`/`response_body` 落库前先把 base64 data URI 的数据部分替换成 `[omitted N chars]` 占位符（保留 MIME 类型和原长度），再用 brotli 压缩成 BLOB。Node 用 quality 9；Workers 用 `CompressionStream('brotli')`，workerd 固定 quality 5，避免撞上 CPU 时间限制。图片等内联二进制因此无法从日志还原。
+
+日志列表和 `GET /api/admin/logs/:id`、`GET /api/admin/mcp/logs/:id` 详情接口都不返回正文，详情只用 `has_*` 字段标明正文是否存在。正文由 `GET /api/admin/logs/:id/req_body|resp_body` 和 `GET /api/admin/mcp/logs/:id/request_body|response_body` 单独返回：服务端把库里的压缩字节原样作为响应体并带上 `Content-Encoding: br`，由浏览器透明解压；客户端的 `Accept-Encoding` 不含 `br` 时（例如通过明文 HTTP 访问，浏览器不声明 br）才在服务端解压。升级前写入的 gzip 正文按 `Content-Encoding: gzip` 返回，未压缩的 TEXT 正文按明文返回，无需迁移。部署到 Workers 需要 wrangler 4.169 及以上（workerd 从这一代起支持 `CompressionStream('brotli')`）。
 
 #### 缓存率异常
 

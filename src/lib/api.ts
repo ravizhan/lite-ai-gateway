@@ -4,11 +4,13 @@ import { useAuthStore } from '../stores/auth'
 /** 接口请求失败；调用方统一按 Error.message 展示 */
 class ApiError extends Error {}
 
-export async function api<T = unknown>(path: string, options: {
+interface ApiOptions {
   method?: string
   body?: unknown
   query?: Record<string, string | number | undefined | null>
-} = {}): Promise<T> {
+}
+
+async function request(path: string, options: ApiOptions): Promise<{ res: Response; text: string }> {
   const auth = useAuthStore()
   const url = new URL(path, window.location.origin)
   for (const [k, v] of Object.entries(options.query ?? {})) {
@@ -29,13 +31,25 @@ export async function api<T = unknown>(path: string, options: {
     throw new ApiError('unauthorized')
   }
   const text = await res.text()
-  let data: unknown
-  try { data = text ? JSON.parse(text) : undefined } catch { data = text }
   if (!res.ok) {
-    const msg = (data as { error?: { message?: string }; message?: string })?.error?.message
-      ?? (data as { message?: string })?.message
+    let data: unknown
+    try { data = JSON.parse(text) } catch { data = undefined }
+    const msg = (data as { error?: { message?: string }; message?: string } | undefined)?.error?.message
+      ?? (data as { message?: string } | undefined)?.message
       ?? `HTTP ${res.status}`
     throw new ApiError(msg)
   }
+  return { res, text }
+}
+
+export async function api<T = unknown>(path: string, options: ApiOptions = {}): Promise<T> {
+  const { text } = await request(path, options)
+  let data: unknown
+  try { data = text ? JSON.parse(text) : undefined } catch { data = text }
   return data as T
+}
+
+/** 纯文本接口（日志正文）：原样返回响应文本，不做 JSON 解析 */
+export async function apiText(path: string, options: ApiOptions = {}): Promise<string> {
+  return (await request(path, options)).text
 }

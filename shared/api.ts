@@ -78,10 +78,13 @@ export interface LlmLogRow {
   cache_anomaly: number
 }
 
-/** GET /api/admin/logs/:id：列表行 + 解压后的正文（错误请求、缓存率异常请求、TTFT > 5s 的流式请求有值） */
+/**
+ * GET /api/admin/logs/:id：列表行 + 正文是否存在（错误请求、缓存率异常请求、TTFT > 5s 的流式请求有值）。
+ * 正文文本经 GET /api/admin/logs/:id/req_body|resp_body 获取。
+ */
 export interface LlmLogDetail extends LlmLogRow {
-  req_body: string | null
-  resp_body: string | null
+  has_req_body: number
+  has_resp_body: number
 }
 
 export type McpServerType = 'stdio' | 'sse' | 'streamable-http'
@@ -152,12 +155,12 @@ export interface McpLogRow {
   error: string | null
 }
 
-/** GET /api/admin/mcp/logs/:id：列表行 + 解压后的正文 */
+/** GET /api/admin/mcp/logs/:id：列表行 + 正文是否存在；正文文本经 /:id/request_body|response_body 获取 */
 export interface McpLogDetail extends McpLogRow {
-  /** 入站 JSON-RPC 消息原文（请求/通知）；协议层前被拒的请求为原始 HTTP 请求体 */
-  request_body: string | null
-  /** 发给客户端的完整 JSON-RPC 响应原文（成功与失败均记录）；通知或无响应时为 null */
-  response_body: string | null
+  /** 1 = 有入站 JSON-RPC 消息原文（请求/通知）；协议层前被拒的请求为原始 HTTP 请求体 */
+  has_request_body: number
+  /** 1 = 有发给客户端的完整 JSON-RPC 响应原文（成功与失败均记录）；通知或无响应时为 0 */
+  has_response_body: number
 }
 
 // ---------- API 响应 ----------

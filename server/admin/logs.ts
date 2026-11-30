@@ -1,12 +1,12 @@
 import type { H3 } from 'h3'
-import { HTTPError, getQuery } from 'h3'
+import { HTTPError, getQuery, getRouterParam } from 'h3'
 import { requireAdmin } from '../auth.ts'
 import { getDb } from '../db/index.ts'
-import { unpackLogBody } from '../lib/log-body.ts'
+import { logBodyResponse } from '../lib/log-body.ts'
 import { mustGet, normalizeTs, pagingParams, routeId } from './common.ts'
 import type { LlmLogDetail, LlmLogRow, Paged } from '../../shared/api.ts'
 
-/** 列表列：不含 req_body/resp_body（gzip BLOB，只在详情解压返回） */
+/** 列表列：不含 req_body/resp_body（brotli BLOB，只由正文接口原样返回） */
 const LIST_COLUMNS = `id, ts, api_key_id, protocol, model, provider_id, provider_name, stream, status,
   prompt_tokens, completion_tokens, cached_tokens, total_tokens, ttft_ms, duration_ms, tps,
   cost, cost_pending, error, client_ip, cache_anomaly`
@@ -67,17 +67,27 @@ export function registerLogs(app: H3): void {
     return result
   })
 
-  // 单条日志详情（含 req_body/resp_body：错误请求、缓存率异常请求与 TTFT > 5s 的流式请求有值）
+  // 单条日志详情：只标记正文是否存在（错误请求、缓存率异常请求与 TTFT > 5s 的流式请求有值）
   app.get('/api/admin/logs/:id', async (event) => {
     requireAdmin(event)
     const id = routeId(event)
-    const row = await getDb(event).get<LlmLogRow & { req_body: unknown; resp_body: unknown }>(
-      `SELECT * FROM llm_logs WHERE id = ?`,
+    const row = await getDb(event).get<LlmLogDetail>(
+      `SELECT ${LIST_COLUMNS}, req_body IS NOT NULL AS has_req_body, resp_body IS NOT NULL AS has_resp_body
+       FROM llm_logs WHERE id = ?`,
       id,
     )
     if (!row) throw new HTTPError({ status: 404, message: 'log not found' })
-    const [reqBody, respBody] = await Promise.all([unpackLogBody(row.req_body), unpackLogBody(row.resp_body)])
-    const result: LlmLogDetail = { ...row, req_body: reqBody, resp_body: respBody }
-    return result
+    return row
+  })
+
+  // 单条日志正文：库中压缩字节原样返回，浏览器按 Content-Encoding 解压
+  app.get('/api/admin/logs/:id/:field', async (event) => {
+    requireAdmin(event)
+    const id = routeId(event)
+    const field = getRouterParam(event, 'field')
+    if (field !== 'req_body' && field !== 'resp_body') throw new HTTPError({ status: 404, message: 'unknown field' })
+    const row = await getDb(event).get<{ body: unknown }>(`SELECT ${field} AS body FROM llm_logs WHERE id = ?`, id)
+    if (row?.body == null) throw new HTTPError({ status: 404, message: 'body not found' })
+    return logBodyResponse(event.req.headers.get('accept-encoding'), row.body)
   })
 }

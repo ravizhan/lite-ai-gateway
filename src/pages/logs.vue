@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { api } from '../lib/api'
+import { api, apiText } from '../lib/api'
 import { formatLocalTs } from '../lib/time'
 import { usePagedList } from '../composables/usePagedList'
 import type { LlmLogDetail, LlmLogRow, ProviderRow } from '../../shared/api'
@@ -21,6 +21,8 @@ let refreshTimer: ReturnType<typeof setInterval> | undefined
 // ---------- 详情弹窗 ----------
 const detailOpen = ref(false)
 const detail = ref<LlmLogDetail | null>(null)
+const reqBody = ref<string | null>(null)
+const respBody = ref<string | null>(null)
 
 const protocolOptions = computed(() => [
   { label: t('logs.allProtocols'), value: null },
@@ -55,13 +57,24 @@ onMounted(async () => {
 })
 onBeforeUnmount(() => clearInterval(refreshTimer))
 
-// 点击行 → 先用列表行展示，再拉取含 req_body/resp_body 的完整详情
+// 点击行 → 先用列表行展示，再拉取详情；有正文时并行拉取（压缩字节由浏览器透明解压）
 async function openDetail(_e: Event, row: { id: string }) {
   detailOpen.value = true
   const listRow = rows.value.find((r) => String(r.id) === row.id)
-  detail.value = listRow ? { ...listRow, req_body: null, resp_body: null } : null
+  detail.value = listRow ? { ...listRow, has_req_body: 0, has_resp_body: 0 } : null
+  reqBody.value = null
+  respBody.value = null
   try {
-    detail.value = await api<LlmLogDetail>(`/api/admin/logs/${row.id}`)
+    const full = await api<LlmLogDetail>(`/api/admin/logs/${row.id}`)
+    detail.value = full
+    const [req, resp] = await Promise.all([
+      full.has_req_body ? apiText(`/api/admin/logs/${row.id}/req_body`) : null,
+      full.has_resp_body ? apiText(`/api/admin/logs/${row.id}/resp_body`) : null,
+    ])
+    // 拉取期间切到其他行时丢弃结果
+    if (detail.value?.id !== full.id) return
+    reqBody.value = req
+    respBody.value = resp
   } catch {
     // 详情拉取失败时保留列表行数据展示
   }
@@ -320,33 +333,33 @@ function formatBody(raw: string | null): string {
           <span class="font-semibold text-(--ui-text)">{{ t('logs.billing') }}:</span> {{ billing(detail) }}
         </div>
 
-        <template v-if="detail.req_body !== null || detail.resp_body !== null">
-          <UCollapsible v-if="detail.req_body !== null" class="rounded-md border border-(--ui-border)">
+        <template v-if="reqBody !== null || respBody !== null">
+          <UCollapsible v-if="reqBody !== null" class="rounded-md border border-(--ui-border)">
             <div class="flex cursor-pointer items-center justify-between gap-2 px-3 py-2 hover:bg-(--ui-bg-elevated)">
               <span class="flex items-center gap-1.5 text-xs font-semibold text-(--ui-text-highlighted)">
                 <UIcon name="i-lucide-chevron-right" class="size-4 text-(--ui-text-dimmed) transition-transform [[data-state=open]_&]:rotate-90" />
                 {{ t('logs.reqBody') }}
               </span>
               <span @click.stop>
-                <CopyButton :text="formatBody(detail.req_body)" />
+                <CopyButton :text="formatBody(reqBody)" />
               </span>
             </div>
             <template #content>
-              <pre class="max-h-72 overflow-auto border-t border-(--ui-border) bg-(--ui-bg-muted) p-3 font-mono text-xs leading-relaxed">{{ formatBody(detail.req_body) }}</pre>
+              <pre class="max-h-72 overflow-auto border-t border-(--ui-border) bg-(--ui-bg-muted) p-3 font-mono text-xs leading-relaxed">{{ formatBody(reqBody) }}</pre>
             </template>
           </UCollapsible>
-          <UCollapsible v-if="detail.resp_body !== null" class="rounded-md border border-(--ui-border)">
+          <UCollapsible v-if="respBody !== null" class="rounded-md border border-(--ui-border)">
             <div class="flex cursor-pointer items-center justify-between gap-2 px-3 py-2 hover:bg-(--ui-bg-elevated)">
               <span class="flex items-center gap-1.5 text-xs font-semibold text-(--ui-text-highlighted)">
                 <UIcon name="i-lucide-chevron-right" class="size-4 text-(--ui-text-dimmed) transition-transform [[data-state=open]_&]:rotate-90" />
                 {{ t('logs.respBody') }}
               </span>
               <span @click.stop>
-                <CopyButton :text="formatBody(detail.resp_body)" />
+                <CopyButton :text="formatBody(respBody)" />
               </span>
             </div>
             <template #content>
-              <pre class="max-h-72 overflow-auto border-t border-(--ui-border) bg-(--ui-bg-muted) p-3 font-mono text-xs leading-relaxed">{{ formatBody(detail.resp_body) }}</pre>
+              <pre class="max-h-72 overflow-auto border-t border-(--ui-border) bg-(--ui-bg-muted) p-3 font-mono text-xs leading-relaxed">{{ formatBody(respBody) }}</pre>
             </template>
           </UCollapsible>
         </template>

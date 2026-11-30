@@ -1,10 +1,10 @@
 import type { H3 } from 'h3'
-import { HTTPError, getQuery, readBody } from 'h3'
+import { HTTPError, getQuery, getRouterParam, readBody } from 'h3'
 import { z } from 'zod'
 import { requireAdmin } from '../auth.ts'
 import { getDb } from '../db/index.ts'
 import type { Db } from '../db/types.ts'
-import { unpackLogBody } from '../lib/log-body.ts'
+import { logBodyResponse } from '../lib/log-body.ts'
 import { sanitizeError } from '../lib/sanitize.ts'
 import { clearUpstreamCache, discoverCapabilities, testServer } from '../mcp/upstream.ts'
 import type { DiscoveredCapability } from '../mcp/upstream.ts'
@@ -577,21 +577,31 @@ export function registerMcp(app: H3): void {
     return result
   })
 
-  // 单条 MCP 日志详情（含解压后的 request_body/response_body）
+  // 单条 MCP 日志详情：只标记正文是否存在
   app.get('/api/admin/mcp/logs/:id', async (event) => {
     requireAdmin(event)
     const id = routeId(event)
-    const row = await getDb(event).get<McpLogRow & { request_body: unknown; response_body: unknown }>(
-      `SELECT * FROM mcp_logs WHERE id = ?`,
+    const row = await getDb(event).get<McpLogDetail>(
+      `SELECT id, ts, direction, group_name, server_name, method, tool_name, duration_ms, ok, error,
+         request_body IS NOT NULL AS has_request_body, response_body IS NOT NULL AS has_response_body
+       FROM mcp_logs WHERE id = ?`,
       id,
     )
     if (!row) throw new HTTPError({ status: 404, message: 'log not found' })
-    const [requestBody, responseBody] = await Promise.all([
-      unpackLogBody(row.request_body),
-      unpackLogBody(row.response_body),
-    ])
-    const result: McpLogDetail = { ...row, request_body: requestBody, response_body: responseBody }
-    return result
+    return row
+  })
+
+  // 单条 MCP 日志正文：库中压缩字节原样返回，浏览器按 Content-Encoding 解压
+  app.get('/api/admin/mcp/logs/:id/:field', async (event) => {
+    requireAdmin(event)
+    const id = routeId(event)
+    const field = getRouterParam(event, 'field')
+    if (field !== 'request_body' && field !== 'response_body') {
+      throw new HTTPError({ status: 404, message: 'unknown field' })
+    }
+    const row = await getDb(event).get<{ body: unknown }>(`SELECT ${field} AS body FROM mcp_logs WHERE id = ?`, id)
+    if (row?.body == null) throw new HTTPError({ status: 404, message: 'body not found' })
+    return logBodyResponse(event.req.headers.get('accept-encoding'), row.body)
   })
 
   // 清空上游连接缓存，下次请求惰性重连

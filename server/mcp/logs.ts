@@ -26,7 +26,7 @@ interface McpLogEntry {
 /**
  * 写一条 mcp_logs（单条 INSERT，D1 子请求预算内）。
  * - error 必过 sanitizeError 掩码；request_body / response_body 不截断，经 packLogBody
- *   （base64 data URI 换占位符 + gzip）落库为 BLOB。
+ *   （base64 data URI 换占位符 + brotli）落库为 BLOB。
  * - 落库失败只记 console.error，绝不把异常抛回协议路径（日志失败不能变成客户端可见的 500）。
  */
 export async function logMcp(db: Db, entry: McpLogEntry): Promise<void> {

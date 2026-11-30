@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { api } from '../../lib/api'
+import { api, apiText } from '../../lib/api'
 import { usePagedList } from '../../composables/usePagedList'
 import { formatLocalTs } from '../../lib/time'
 import type { McpLogDetail, McpLogRow } from '../../../shared/api'
@@ -22,8 +22,10 @@ const methodOptions = computed(() => [
 ])
 
 // ---------- 详情弹窗 ----------
-// 列表行不含正文：先用列表行展示，再拉取含 request_body/response_body 的详情
+// 列表行不含正文：先用列表行展示，再拉取详情和正文（压缩字节由浏览器透明解压）
 const detail = ref<McpLogDetail | null>(null)
+const requestBody = ref<string | null>(null)
+const responseBody = ref<string | null>(null)
 const detailLoading = ref(false)
 
 const detailOpen = computed({
@@ -35,12 +37,22 @@ const detailOpen = computed({
 
 async function openDetail(_e: Event, row: { original: McpLogRow }) {
   const id = row.original.id
-  detail.value = { ...row.original, request_body: null, response_body: null }
+  detail.value = { ...row.original, has_request_body: 0, has_response_body: 0 }
+  requestBody.value = null
+  responseBody.value = null
   detailLoading.value = true
   try {
     const full = await api<McpLogDetail>(`/api/admin/mcp/logs/${id}`)
+    const [req, resp] = await Promise.all([
+      full.has_request_body ? apiText(`/api/admin/mcp/logs/${id}/request_body`) : null,
+      full.has_response_body ? apiText(`/api/admin/mcp/logs/${id}/response_body`) : null,
+    ])
     // 拉取期间弹窗已关闭或切到其他行时丢弃结果
-    if (detail.value?.id === id) detail.value = full
+    if (detail.value?.id === id) {
+      detail.value = full
+      requestBody.value = req
+      responseBody.value = resp
+    }
   } catch {
     // 详情拉取失败时保留列表行数据展示
   } finally {
@@ -177,7 +189,7 @@ onMounted(() => {
           <span class="font-semibold">{{ t('mcpLogs.error') }}:</span> {{ detail.error }}
         </div>
 
-        <UCollapsible v-if="detail.request_body" class="rounded-md border border-(--ui-border)">
+        <UCollapsible v-if="requestBody" class="rounded-md border border-(--ui-border)">
           <div class="flex cursor-pointer items-center justify-between gap-2 px-3 py-2 hover:bg-(--ui-bg-elevated)">
             <span class="flex items-center gap-1.5 text-xs font-semibold text-(--ui-text-highlighted)">
               <UIcon
@@ -187,13 +199,13 @@ onMounted(() => {
               {{ t('mcpLogs.requestBody') }}
             </span>
             <span @click.stop>
-              <CopyButton :text="formatBody(detail.request_body)" />
+              <CopyButton :text="formatBody(requestBody)" />
             </span>
           </div>
           <template #content>
             <pre
               class="max-h-72 overflow-auto border-t border-(--ui-border) bg-(--ui-bg-muted) p-3 font-mono text-xs leading-relaxed"
-            >{{ formatBody(detail.request_body) }}</pre>
+            >{{ formatBody(requestBody) }}</pre>
           </template>
         </UCollapsible>
         <div
@@ -203,7 +215,7 @@ onMounted(() => {
           {{ t('mcpLogs.noRequestBody') }}
         </div>
 
-        <UCollapsible v-if="detail.response_body" class="rounded-md border border-(--ui-border)">
+        <UCollapsible v-if="responseBody" class="rounded-md border border-(--ui-border)">
           <div class="flex cursor-pointer items-center justify-between gap-2 px-3 py-2 hover:bg-(--ui-bg-elevated)">
             <span class="flex items-center gap-1.5 text-xs font-semibold text-(--ui-text-highlighted)">
               <UIcon
@@ -213,13 +225,13 @@ onMounted(() => {
               {{ t('mcpLogs.responseBody') }}
             </span>
             <span @click.stop>
-              <CopyButton :text="formatBody(detail.response_body)" />
+              <CopyButton :text="formatBody(responseBody)" />
             </span>
           </div>
           <template #content>
             <pre
               class="max-h-72 overflow-auto border-t border-(--ui-border) bg-(--ui-bg-muted) p-3 font-mono text-xs leading-relaxed"
-            >{{ formatBody(detail.response_body) }}</pre>
+            >{{ formatBody(responseBody) }}</pre>
           </template>
         </UCollapsible>
       </div>
