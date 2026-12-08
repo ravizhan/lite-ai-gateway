@@ -16,6 +16,8 @@ export interface ProviderRow {
   timeout_ms: number
   max_concurrency: number
   transform_code: string
+  /** JSON 对象文本：附加到每个上游请求的请求头，同名覆盖默认头 */
+  headers: string
   created_at: string
 }
 

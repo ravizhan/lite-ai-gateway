@@ -7,6 +7,7 @@ import { evalTransform } from '../lib/transform.ts'
 import { gatewayError } from '../../shared/api.ts'
 import { acquireQueuedConcurrency, type ConcurrencyPermit } from './concurrency.ts'
 import type { RoutedProvider } from './router.ts'
+import { buildUpstreamHeaders } from './provider-headers.ts'
 import { normalizeEmbeddingUsage, type NormalizedUsage } from './usage.ts'
 import {
   callWithRetries,
@@ -169,11 +170,11 @@ export async function relayEmbeddings(event: H3Event): Promise<Response> {
       try {
         res = await fetch(provider.base_url + '/embeddings', {
           method: 'POST',
-          headers: {
+          headers: buildUpstreamHeaders(provider, {
             authorization: `Bearer ${provider.api_key}`,
             'content-type': 'application/json',
             'accept-encoding': 'identity',
-          },
+          }),
           body: upstreamBody,
           signal: upstreamTimeout(provider, leaseSignal),
         })

@@ -114,6 +114,11 @@
     "baseUrl": "Base URL",
     "apiKey": "API Key",
     "keepKey": "Leave blank to keep the current key.",
+    "headers": "Request headers",
+    "headersHelp": "Sent with every upstream request, including model discovery. Headers with the same name override the defaults (Authorization, Content-Type, Accept-Encoding).",
+    "headerName": "Header name",
+    "headerValue": "Value",
+    "addHeader": "Add header",
     "timeout": "Timeout (ms)",
     "timeoutHelp": "0 = no limit; applies to non-streaming, discovery and tests",
     "maxConcurrency": "Max concurrency",
@@ -515,6 +520,9 @@
   "validation": {
     "nameRequired": "Name is required",
     "baseUrlRequired": "Base URL is required",
-    "apiKeyRequired": "API Key is required"
+    "apiKeyRequired": "API Key is required",
+    "headerNameRequired": "Header name is required",
+    "headerNameInvalid": "Invalid header name",
+    "headerDuplicate": "Duplicate header name"
   }
 }

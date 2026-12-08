@@ -14,6 +14,7 @@ import {
   type AffinityKey,
 } from './session-affinity.ts'
 import type { RoutedProvider } from './router.ts'
+import { buildUpstreamHeaders } from './provider-headers.ts'
 import { loadGatewaySettings } from '../settings.ts'
 import {
   calcTps,
@@ -417,11 +418,11 @@ async function relay(event: H3Event, opts: RelayOpts): Promise<Response> {
       try {
         res = await fetch(provider.base_url + opts.path, {
           method: 'POST',
-          headers: {
+          headers: buildUpstreamHeaders(provider, {
             authorization: `Bearer ${provider.api_key}`,
             'content-type': 'application/json',
             'accept-encoding': 'identity',
-          },
+          }),
           body: upstreamBody,
           // 超时按次计：每次重试重新起算
           signal: stream ? leaseSignal : upstreamTimeout(provider, leaseSignal),

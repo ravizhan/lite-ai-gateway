@@ -6,6 +6,13 @@ import { useI18n } from 'vue-i18n'
 
 type ProviderType = ProviderRow['type']
 
+interface HeaderRow {
+  key: string
+  value: string
+}
+
+const HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
+
 const props = defineProps<{ provider?: ProviderRow | null }>()
 const emit = defineEmits<{ saved: [] }>()
 const open = defineModel<boolean>('open', { default: false })
@@ -22,14 +29,56 @@ const form = reactive({
   timeout_ms: 0,
   max_concurrency: 0,
   transform_code: '',
+  headers: [] as HeaderRow[],
   enabled: true,
 })
-const errors = reactive({ name: '', base_url: '', api_key: '', transform_code: '' })
+const errors = reactive({ name: '', base_url: '', api_key: '', transform_code: '', headers: '' })
 const typeOptions = computed(() => [
   { label: t('providerForm.llm'), value: 'llm' as ProviderType },
   { label: t('providerForm.embedding'), value: 'embedding' as ProviderType },
 ])
 const isEmbedding = computed(() => form.type === 'embedding')
+
+/** 把存储的 JSON 请求头转成编辑行；没有配置时给一行空输入 */
+function headerRows(raw?: string): HeaderRow[] {
+  let parsed: Record<string, string>
+  try {
+    parsed = raw ? (JSON.parse(raw) as Record<string, string>) : {}
+  } catch {
+    parsed = {}
+  }
+  const rows = Object.entries(parsed).map(([key, value]) => ({ key, value }))
+  return rows.length > 0 ? rows : [{ key: '', value: '' }]
+}
+
+/** 收集有效编辑行：全空行忽略，非法名称或重复名称给出表单错误 */
+function collectHeaders(): Record<string, string> | null {
+  const headers: Record<string, string> = {}
+  const seen = new Set<string>()
+  errors.headers = ''
+  for (const row of form.headers) {
+    const name = row.key.trim()
+    if (!name) {
+      if (row.value.trim()) {
+        errors.headers = t('validation.headerNameRequired')
+        return null
+      }
+      continue
+    }
+    if (!HEADER_NAME_RE.test(name)) {
+      errors.headers = t('validation.headerNameInvalid')
+      return null
+    }
+    const key = name.toLowerCase()
+    if (seen.has(key)) {
+      errors.headers = t('validation.headerDuplicate')
+      return null
+    }
+    seen.add(key)
+    headers[name] = row.value
+  }
+  return headers
+}
 
 watch(open, (v) => {
   if (!v) return
@@ -41,8 +90,9 @@ watch(open, (v) => {
   form.timeout_ms = props.provider?.timeout_ms ?? 0
   form.max_concurrency = props.provider?.max_concurrency ?? 0
   form.transform_code = props.provider?.transform_code ?? ''
+  form.headers = headerRows(props.provider?.headers)
   form.enabled = (props.provider?.enabled ?? 1) === 1
-  errors.name = errors.base_url = errors.api_key = errors.transform_code = ''
+  errors.name = errors.base_url = errors.api_key = errors.transform_code = errors.headers = ''
 })
 
 function validate(): boolean {
@@ -54,6 +104,8 @@ function validate(): boolean {
 
 async function submit() {
   if (!validate()) return
+  const headers = collectHeaders()
+  if (!headers) return
   errors.transform_code = ''
   saving.value = true
   try {
@@ -65,6 +117,7 @@ async function submit() {
       timeout_ms: Number(form.timeout_ms) || 0,
       max_concurrency: Number(form.max_concurrency) || 0,
       transform_code: isEmbedding.value ? form.transform_code : '',
+      headers: JSON.stringify(headers),
     }
     if (props.provider) {
       body.enabled = form.enabled ? 1 : 0
@@ -119,6 +172,45 @@ async function submit() {
           :help="props.provider ? t('providerForm.keepKey') : undefined"
         >
           <UInput v-model="form.api_key" type="password" placeholder="sk-..." class="w-full" />
+        </UFormField>
+        <UFormField
+          :label="t('providerForm.headers')"
+          :help="t('providerForm.headersHelp')"
+          :error="errors.headers || undefined"
+        >
+          <div class="flex flex-col gap-2">
+            <div v-for="(row, index) in form.headers" :key="index" class="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <UInput
+                v-model="row.key"
+                :aria-label="t('providerForm.headerName')"
+                :placeholder="t('providerForm.headerName')"
+                class="w-full font-mono sm:flex-1"
+              />
+              <UInput
+                v-model="row.value"
+                :aria-label="t('providerForm.headerValue')"
+                :placeholder="t('providerForm.headerValue')"
+                class="w-full font-mono sm:flex-[2]"
+              />
+              <UButton
+                icon="i-lucide-x"
+                color="neutral"
+                variant="ghost"
+                :aria-label="t('common.delete')"
+                class="self-end sm:self-auto"
+                @click="form.headers.splice(index, 1)"
+              />
+            </div>
+            <UButton
+              icon="i-lucide-plus"
+              color="neutral"
+              variant="outline"
+              size="sm"
+              :label="t('providerForm.addHeader')"
+              class="self-start"
+              @click="form.headers.push({ key: '', value: '' })"
+            />
+          </div>
         </UFormField>
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <UFormField :label="t('providerForm.timeout')" :help="t('providerForm.timeoutHelp')">

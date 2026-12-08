@@ -9,6 +9,7 @@ import { checkTransform } from '../lib/transform.ts'
 import type { DiscoverResult, ModelRow, ProviderModelsSyncResult, ProviderRow } from '../../shared/api.ts'
 import { mustGet, parseBody, routeId } from './common.ts'
 import { deleteModelRow } from './models.ts'
+import { buildUpstreamHeaders } from '../llm/provider-headers.ts'
 
 /** 供应商字段 schema（POST 全必填；PUT 用 partial 全可选） */
 const providerSchema = z.object({
@@ -21,6 +22,7 @@ const providerSchema = z.object({
   timeout_ms: z.number().int().min(0).optional(),
   max_concurrency: z.number().int().min(0).optional(),
   transform_code: z.string().max(64 * 1024).optional(),
+  headers: z.string().optional(),
 })
 const providerPatchSchema = providerSchema.partial()
 
@@ -38,6 +40,39 @@ const modelsSyncSchema = z.object({
 /** base_url 归一化：去掉尾部斜杠 */
 function normalizeBaseUrl(url: string): string {
   return url.replace(/\/+$/, '')
+}
+
+const HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
+const HEADER_VALUE_RE = /^[\t\x20-\x7E\x80-\xFF]*$/
+
+/** 校验并规范化后台提交的请求头 JSON：合法 header 名称、无换行/非字节字符，同名（忽略大小写）拒绝 */
+function normalizeHeaders(raw: string): string {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    throw new HTTPError({ status: 400, message: 'headers must be a JSON object' })
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new HTTPError({ status: 400, message: 'headers must be a JSON object' })
+  }
+  const seen = new Set<string>()
+  const headers: Record<string, string> = {}
+  for (const [name, value] of Object.entries(parsed)) {
+    if (!HEADER_NAME_RE.test(name)) {
+      throw new HTTPError({ status: 400, message: `invalid header name: ${name}` })
+    }
+    if (typeof value !== 'string' || !HEADER_VALUE_RE.test(value)) {
+      throw new HTTPError({ status: 400, message: `invalid header value: ${name}` })
+    }
+    const key = name.toLowerCase()
+    if (seen.has(key)) {
+      throw new HTTPError({ status: 400, message: `duplicate header name: ${name}` })
+    }
+    seen.add(key)
+    headers[name] = value
+  }
+  return JSON.stringify(headers)
 }
 
 export function registerProviders(app: H3): void {
@@ -65,8 +100,8 @@ export function registerProviders(app: H3): void {
     const db = getDb(event)
     await db.run(
       `INSERT INTO providers
-         (name, base_url, api_key, type, enabled, supports_responses, timeout_ms, max_concurrency, transform_code)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (name, base_url, api_key, type, enabled, supports_responses, timeout_ms, max_concurrency, transform_code, headers)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       body.name,
       normalizeBaseUrl(body.base_url),
       body.api_key,
@@ -76,6 +111,7 @@ export function registerProviders(app: H3): void {
       body.timeout_ms ?? 0,
       body.max_concurrency ?? 0,
       type === 'embedding' ? (body.transform_code ?? '') : '',
+      normalizeHeaders(body.headers ?? '{}'),
     )
     // name 唯一，回查拿完整行（含 created_at）
     return mustGet<ProviderRow>(db, `SELECT * FROM providers WHERE name = ?`, body.name)
@@ -136,6 +172,10 @@ export function registerProviders(app: H3): void {
       sets.push('transform_code = ?')
       params.push(type === 'embedding' ? (body.transform_code ?? current.transform_code) : '')
     }
+    if (body.headers !== undefined) {
+      sets.push('headers = ?')
+      params.push(normalizeHeaders(body.headers))
+    }
     if (sets.length > 0) {
       await db.run(`UPDATE providers SET ${sets.join(', ')} WHERE id = ?`, ...params, id)
     }
@@ -160,7 +200,7 @@ export function registerProviders(app: H3): void {
     let list: string[]
     try {
       const res = await fetch(`${normalizeBaseUrl(provider.base_url)}/models`, {
-        headers: { Authorization: `Bearer ${provider.api_key}` },
+        headers: buildUpstreamHeaders(provider, { Authorization: `Bearer ${provider.api_key}` }),
         signal: discoveryTimeout(provider.timeout_ms),
       })
       if (!res.ok) {

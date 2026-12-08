@@ -170,6 +170,12 @@ cd pkg && ./lite-ai-gateway-linux-x64
 
 所有 `/v1` 端点都用 `api_keys` 表里的密钥认证，密钥在后台「API 密钥」页创建。供应商分 `llm` 和 `embedding` 两类，可随时启停，也能用 `/models` 把上游模型一键登记进来。
 
+每个供应商可以附加一组自定义请求头，在后台以键值对编辑。chat/responses、embedding 和模型发现请求都会带上这些头；与网关默认头（`Authorization`、`Content-Type`、`Accept-Encoding: identity`）同名时，以自定义值为准。已有数据库需要手动加列：
+
+```sql
+ALTER TABLE providers ADD COLUMN headers TEXT NOT NULL DEFAULT '{}';
+```
+
 ```bash
 curl http://localhost:8788/v1/chat/completions \
   -H "Authorization: Bearer sk-xxxx" \
