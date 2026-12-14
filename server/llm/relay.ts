@@ -15,7 +15,7 @@ import {
 } from './session-affinity.ts'
 import type { RoutedProvider } from './router.ts'
 import { buildUpstreamHeaders } from './provider-headers.ts'
-import { loadGatewaySettings } from '../settings.ts'
+import { loadRelaySettings } from '../settings.ts'
 import {
   calcTps,
   normalizeChatUsage,
@@ -25,7 +25,7 @@ import {
 import { createSseTap } from './sse-tap.ts'
 import { detectCacheAnomaly } from './cache-watch.ts'
 import {
-  MAX_DETAIL_BODY,
+  bodyCaptureLimit,
   callWithRetries,
   cancelBody,
   clientClosedRequest,
@@ -66,12 +66,12 @@ interface LogEntry {
   clientIp: string | null
   /** 成功请求的缓存率异常标记（见 cache-watch.ts）；缺省 0 */
   cacheAnomaly?: boolean
-  /** 错误请求、缓存率异常请求与 TTFT 超过 SLOW_TTFT_MS 的流式请求记录；其余正常请求省略 → NULL。落库前经 packLogBody 编码 */
+  /** 错误请求、缓存率异常请求、TTFT 超过 SLOW_TTFT_MS 的流式请求，以及 debugMode 开启时记录；落库前经 packLogBody 编码 */
   reqBody?: string | null
   respBody?: string | null
 }
 
-/** 首字耗时超过该值的流式请求记录请求/响应正文（非流式 TTFT 即整体耗时，不按此记录） */
+/** 首字耗时超过该值的流式请求记录请求/响应正文（非流式 TTFT 即整体耗时，不按此记录；debugMode 开启时所有成功请求记录） */
 const SLOW_TTFT_MS = 5000
 
 /** 一次上游尝试的可交付结果：非流式 2xx 已读完 buf；流式 2xx 保证 res.body 非空；透传 4xx 未读 body */
@@ -137,10 +137,10 @@ async function insertLog(event: H3Event, row: LogEntry): Promise<void> {
 }
 
 /**
- * 透传同时捕获全文（截断到 MAX_DETAIL_BODY）；流结束后 resolve 捕获文本。
- * 用于 4xx 透传分支：字节原样转发给客户端，结束后把完整响应体写进日志。
+ * 透传同时捕获响应文本，最多保留 limit 字节；流结束后 resolve。
+ * 用于 4xx 透传分支：字节原样转发给客户端，结束后把响应体写进日志。
  */
-function captureTap(source: ReadableStream<Uint8Array>): {
+function captureTap(source: ReadableStream<Uint8Array>, limit: number): {
   stream: ReadableStream<Uint8Array>
   text: Promise<string | null>
 } {
@@ -152,14 +152,14 @@ function captureTap(source: ReadableStream<Uint8Array>): {
   })
   const stream = new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
-      if (len < MAX_DETAIL_BODY) {
+      if (len < limit) {
         chunks.push(chunk)
         len += chunk.byteLength
       }
       controller.enqueue(chunk)
     },
     flush() {
-      resolveText(new TextDecoder().decode(concatDetailChunks(chunks, len)))
+      resolveText(new TextDecoder().decode(concatDetailChunks(chunks, len, limit)))
     },
   })
   // 取消/断流：pipeTo 可能 reject，也可能在 flush 未执行时 resolve（老版本 Workers 的取消路径）；
@@ -201,17 +201,28 @@ async function relay(event: H3Event, opts: RelayOpts): Promise<Response> {
   const stream = body.stream === true
 
   const db = getDb(event)
+  // 亲和性 settings 与路由查询互不依赖：先把 settings 查询发出去，与路由解析的 D1 往返重叠；
+  // 显式 provider/model 请求不参与亲和性，但仍需读取 debugMode，因此同样复用这次查询。
+  const settingsPromise = loadRelaySettings(db).then(
+    (settings) => ({ ok: true as const, settings }),
+    () => ({ ok: false as const }),
+  )
   // model = 对外模型 id（路由/计费/并发/日志统一使用）；upstream_model 由各 provider 行的 alias 映射决定
   const route = await resolveRelayRoute(db, requestedModel, opts.protocol)
   if (route instanceof Response) return route
   const { model, candidates, explicitSelection } = route
   const requestPath = `/v1${opts.path}`
 
+  const settingsResult = await settingsPromise
+  if (!settingsResult.ok) return routingStateUnavailable()
+  const settings = settingsResult.settings
+  const debugMode = settings.debugMode
+  const captureLimit = bodyCaptureLimit(debugMode)
+
   let affinityKey: AffinityKey | null = null
   let affinityBinding: AffinityBinding | null = null
   if (!explicitSelection) {
     try {
-      const settings = await loadGatewaySettings(db)
       affinityKey = await extractAffinityKey(
         apiKeyId,
         opts.protocol,
@@ -253,7 +264,10 @@ async function relay(event: H3Event, opts: RelayOpts): Promise<Response> {
     return permit
   }
 
-  const logLeaseLost = async (provider: RoutedProvider): Promise<Response> => {
+  const logLeaseLost = async (
+    provider: RoutedProvider,
+    respBody: string | null = null,
+  ): Promise<Response> => {
     await insertLog(event, {
       ...base,
       providerId: provider.id,
@@ -261,6 +275,9 @@ async function relay(event: H3Event, opts: RelayOpts): Promise<Response> {
       status: 503,
       durationMs: Math.round(performance.now() - t0),
       error: sanitizeError('concurrency lease lost'),
+      // 没有上游响应时 respBody 保持 null；debugMode 下至少有请求体
+      reqBody: debugMode ? clientReqBody : null,
+      respBody,
     })
     return concurrencyStateUnavailable()
   }
@@ -435,7 +452,7 @@ async function relay(event: H3Event, opts: RelayOpts): Promise<Response> {
         return { kind: 'leaseLost' }
       }
       if (isProviderFailureStatus(res.status)) {
-        return upstreamFailed(res.status, `${provider.name}: ${res.status}`, await readBodyText(res.body))
+        return upstreamFailed(res.status, `${provider.name}: ${res.status}`, await readBodyText(res.body, captureLimit))
       }
       if (res.status >= 400 || stream) {
         if (res.status < 400 && !res.body) return upstreamFailed(502, `${provider.name}: empty response body`)
@@ -480,8 +497,8 @@ async function relay(event: H3Event, opts: RelayOpts): Promise<Response> {
       const source = res.body as ReadableStream<Uint8Array>
       const headers = new Headers(res.headers)
       headers.delete('content-length')
-      // 透传同时捕获全文；响应体结束后落库完整请求/响应（仅错误请求记录）
-      const tap = captureTap(source)
+      // 透传同时捕获响应体；响应体结束后落库完整请求/响应（仅错误请求记录）
+      const tap = captureTap(source, captureLimit)
       const durationMs = Math.round(performance.now() - t0)
       event.waitUntil(
         (async () => {
@@ -510,7 +527,9 @@ async function relay(event: H3Event, opts: RelayOpts): Promise<Response> {
       const buf = result.value.buf as ArrayBuffer
       const bodyAt = result.value.bodyAt
       await permit.release()
-      if (permit.signal.aborted) return logLeaseLost(provider)
+      if (permit.signal.aborted) {
+        return logLeaseLost(provider, debugMode ? detailText(buf, captureLimit) : null)
+      }
 
       let usageRaw: unknown = null
       try {
@@ -532,6 +551,7 @@ async function relay(event: H3Event, opts: RelayOpts): Promise<Response> {
       event.waitUntil(
         (async () => {
           const cacheAnomaly = await detectCacheAnomaly(db, cacheScope, usage)
+          const keepBody = debugMode || cacheAnomaly
           await insertLog(event, {
             ...base,
             providerId: provider.id,
@@ -542,8 +562,8 @@ async function relay(event: H3Event, opts: RelayOpts): Promise<Response> {
             durationMs,
             tps,
             cacheAnomaly,
-            reqBody: cacheAnomaly ? clientReqBody : null,
-            respBody: cacheAnomaly ? detailText(buf) : null,
+            reqBody: keepBody ? clientReqBody : null,
+            respBody: keepBody ? detailText(buf, captureLimit) : null,
           })
         })(),
       )
@@ -563,7 +583,7 @@ async function relay(event: H3Event, opts: RelayOpts): Promise<Response> {
     }
 
     // tap owns source.pipeTo(writable); permit release happens before billing/logging I/O.
-    const tap = createSseTap(opts.protocol, source)
+    const tap = createSseTap(opts.protocol, source, captureLimit)
     const headers = new Headers(res.headers)
     headers.delete('content-length')
     const out = new Response(tap.stream.readable, {
@@ -588,7 +608,7 @@ async function relay(event: H3Event, opts: RelayOpts): Promise<Response> {
         const finalError = permit.signal.aborted ? 'concurrency lease lost' : error
         // 断流/租约丢失的用量记为 0，不参与缓存率判定
         const cacheAnomaly = finalError === null && (await detectCacheAnomaly(db, cacheScope, usage))
-        const keepBody = cacheAnomaly || (ttftMs !== null && ttftMs > SLOW_TTFT_MS)
+        const keepBody = debugMode || cacheAnomaly || (ttftMs !== null && ttftMs > SLOW_TTFT_MS)
         await insertLog(event, {
           ...base,
           providerId: provider.id,

@@ -123,8 +123,8 @@ CREATE TABLE IF NOT EXISTS llm_logs (
   client_ip TEXT,
   -- 1 = 成功请求的缓存率异常（相对对话峰值突降或持续偏低，见 server/llm/cache-watch.ts）
   cache_anomaly INTEGER NOT NULL DEFAULT 0,
-  req_body BLOB, -- 错误请求与 cache_anomaly = 1 的请求记录完整请求体（brotli）；其余为 NULL
-  resp_body BLOB -- 仅错误请求记录完整响应体（brotli；流式为拼接后的全部 chunk）；正常请求为 NULL
+  req_body BLOB, -- 错误请求、cache_anomaly = 1，或 debugMode 开启时记录完整请求体（brotli）；其余为 NULL
+  resp_body BLOB -- 错误请求、cache_anomaly = 1、TTFT > 5s 的流式请求，或 debugMode 开启时记录完整响应体（brotli；流式为拼接后的全部 chunk）；其余为 NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_llm_logs_ts ON llm_logs(ts);

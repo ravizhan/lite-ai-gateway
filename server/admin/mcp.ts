@@ -565,14 +565,17 @@ export function registerMcp(app: H3): void {
     }
     const whereSql = where.length > 0 ? ` WHERE ${where.join(' AND ')}` : ''
 
-    const totalRow = await mustGet<{ total: number }>(db, `SELECT count(*) AS total FROM mcp_logs${whereSql}`, ...params)
-    const rows = await db.all<McpLogRow>(
-      `SELECT id, ts, direction, group_name, server_name, method, tool_name, duration_ms, ok, error
-       FROM mcp_logs${whereSql} ORDER BY ts DESC, id DESC LIMIT ? OFFSET ?`,
-      ...params,
-      limit,
-      offset,
-    )
+    // 计数与分页互不依赖：并发发出，减少一次串行 D1 往返
+    const [totalRow, rows] = await Promise.all([
+      mustGet<{ total: number }>(db, `SELECT count(*) AS total FROM mcp_logs${whereSql}`, ...params),
+      db.all<McpLogRow>(
+        `SELECT id, ts, direction, group_name, server_name, method, tool_name, duration_ms, ok, error
+         FROM mcp_logs${whereSql} ORDER BY ts DESC, id DESC LIMIT ? OFFSET ?`,
+        ...params,
+        limit,
+        offset,
+      ),
+    ])
     const result: Paged<McpLogRow> = { rows, total: totalRow.total }
     return result
   })

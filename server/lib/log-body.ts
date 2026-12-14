@@ -27,10 +27,19 @@ export function setLogBodyCompressor(fn: Compressor): void {
   compress = fn
 }
 
-/** 正文 → brotli BLOB；null/undefined → NULL */
+/** 单列压缩后上限：D1 单行上限 2MB，请求体与响应体两列各留 960KB */
+const MAX_PACKED_BYTES = 960 * 1024
+
+/** 正文 → brotli BLOB；null/undefined → NULL。压缩后超过 MAX_PACKED_BYTES 时按压缩比截掉尾部重压 */
 export async function packLogBody(text: string | null | undefined): Promise<Uint8Array | null> {
   if (text == null) return null
-  return compress(omitDataUris(text))
+  let body = omitDataUris(text)
+  for (;;) {
+    const packed = await compress(body)
+    if (packed.byteLength <= MAX_PACKED_BYTES) return packed
+    // 按压缩比估算可保留长度，再留 10% 余量；每轮至少缩短 10%，必然结束
+    body = body.slice(0, Math.floor(body.length * (MAX_PACKED_BYTES / packed.byteLength) * 0.9))
+  }
 }
 
 /** Accept-Encoding 是否接受 encoding（忽略 q=0） */

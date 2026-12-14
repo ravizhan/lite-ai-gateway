@@ -124,7 +124,7 @@
     "maxConcurrency": "Max concurrency",
     "maxConcurrencyHelp": "0 = unlimited; total in-flight cap across all models on this provider",
     "transformCode": "Embedding request/response transform",
-    "transformCodeHelp": "Optional JavaScript function for embedding requests and responses. It receives the JSON body and returns the rewritten body. Leave blank to pass through.",
+    "transformCodeHelp": "Optional JavaScript function for embedding requests and responses. It receives the JSON body and returns the rewritten body. Keep it free of side effects: global state may persist between calls. Leave blank to pass through.",
     "supportsResponses": "Supports Responses API",
     "supportsResponsesHelp": "Only applies to LLM requests.",
     "updated": "Provider updated",
@@ -235,6 +235,14 @@
     "detailTitle": "Request Detail",
     "reqBody": "Request Body",
     "respBody": "Response Body",
+    "respBodyRaw": "Response Body (Raw)",
+    "respMergeUnavailable": "A complete response could not be reconstructed from this record. View the raw SSE instead.",
+    "debugMode": "Debug mode",
+    "debugModeHelp": "Record request and response bodies for every model request. When off, only errors and other special cases are retained.",
+    "debugLoadFailed": "Failed to load debug mode",
+    "debugSaveFailed": "Failed to save debug mode",
+    "debugEnabled": "Debug mode enabled",
+    "debugDisabled": "Debug mode disabled",
     "duration": "Duration"
   },
   "cols": {

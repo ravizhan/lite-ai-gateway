@@ -124,7 +124,7 @@
     "maxConcurrency": "最大并发",
     "maxConcurrencyHelp": "0 = 不限；限制该提供商全部模型的总在途请求数",
     "transformCode": "Embedding 请求/响应转换",
-    "transformCodeHelp": "可选的 Embedding 请求与响应转换函数。接收 JSON 正文并返回改写后的正文。留空则透传。",
+    "transformCodeHelp": "可选的 Embedding 请求与响应转换函数。接收 JSON 正文并返回改写后的正文。函数应无副作用，全局状态可能在调用之间保留。留空则透传。",
     "supportsResponses": "支持 Responses API",
     "supportsResponsesHelp": "仅适用于 LLM 请求。",
     "updated": "提供商已更新",
@@ -235,6 +235,14 @@
     "detailTitle": "请求详情",
     "reqBody": "请求体",
     "respBody": "响应体",
+    "respBodyRaw": "响应体（原始）",
+    "respMergeUnavailable": "无法从这份记录合成完整响应，请查看原始 SSE。",
+    "debugMode": "调试模式",
+    "debugModeHelp": "开启后记录所有模型请求的请求体和响应体，关闭后只保留错误等特殊情况。",
+    "debugLoadFailed": "调试模式状态加载失败",
+    "debugSaveFailed": "调试模式保存失败",
+    "debugEnabled": "调试模式已开启",
+    "debugDisabled": "调试模式已关闭",
     "duration": "耗时"
   },
   "cols": {

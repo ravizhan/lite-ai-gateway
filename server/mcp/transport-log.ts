@@ -20,8 +20,8 @@ import { logMcp } from './logs.ts'
  * onmessage/onclose 链式包一层（先调我们的，再分发），因此每个入站 JSON-RPC 消息都会先经过
  * 这里；出站响应统一走 `transport.send`（含 SDK 的 MethodNotFound、handler 抛错、
  * tools/call 的 isError 结果）。一次客户端请求 = 恰好一条 `direction='call'` 行（`isUnloggedMethod` 的方法除外）：
- *   - request_body = 客户端原始 JSON-RPC 请求 JSON（原文，不截断）
- *   - response_body = 发给客户端的完整 JSON-RPC 响应 JSON（成功与失败均记录，原文，不截断）
+ *   - request_body = 客户端原始 JSON-RPC 请求 JSON（原文，不预先截断）
+ *   - response_body = 发给客户端的完整 JSON-RPC 响应 JSON（成功与失败均记录，原文，不预先截断）
  *   - 无响应（连接在响应前关闭）→ 关闭时补记一条失败行，response_body=null（不伪造响应）
  * 通知（无 id）即时落一条成功行。客户端发来的响应（无 pending）完全忽略。
  */

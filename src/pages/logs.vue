@@ -3,7 +3,8 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { api, apiText } from '../lib/api'
 import { formatLocalTs } from '../lib/time'
 import { usePagedList } from '../composables/usePagedList'
-import type { LlmLogDetail, LlmLogRow, ProviderRow } from '../../shared/api'
+import type { DebugModeSettings, LlmLogDetail, LlmLogRow, ProviderRow } from '../../shared/api'
+import { formatSseResponse } from '../lib/sse-response'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
@@ -23,6 +24,12 @@ const detailOpen = ref(false)
 const detail = ref<LlmLogDetail | null>(null)
 const reqBody = ref<string | null>(null)
 const respBody = ref<string | null>(null)
+const debugMode = ref(false)
+const debugLoading = ref(false)
+const debugLoaded = ref(false)
+const debugSaving = ref(false)
+const responseTab = ref('response')
+const toast = useToast()
 
 const protocolOptions = computed(() => [
   { label: t('logs.allProtocols'), value: null },
@@ -44,8 +51,39 @@ const cacheOptions = computed(() => [
   { label: t('logs.cacheAnomalyOnly'), value: '1' },
 ])
 
+async function loadDebugMode() {
+  debugLoading.value = true
+  try {
+    const settings = await api<DebugModeSettings>('/api/admin/settings/debug')
+    debugMode.value = settings.debugMode
+    debugLoaded.value = true
+  } catch (error) {
+    toast.add({ title: error instanceof Error ? error.message : t('logs.debugLoadFailed'), color: 'error' })
+  } finally {
+    debugLoading.value = false
+  }
+}
+
+async function setDebugMode(enabled: boolean) {
+  if (debugSaving.value || !debugLoaded.value) return
+  debugSaving.value = true
+  try {
+    const settings = await api<DebugModeSettings>('/api/admin/settings/debug', {
+      method: 'PUT',
+      body: { debugMode: enabled },
+    })
+    debugMode.value = settings.debugMode
+    toast.add({ title: t(enabled ? 'logs.debugEnabled' : 'logs.debugDisabled'), color: 'success' })
+  } catch (error) {
+    toast.add({ title: error instanceof Error ? error.message : t('logs.debugSaveFailed'), color: 'error' })
+  } finally {
+    debugSaving.value = false
+  }
+}
+
 onMounted(async () => {
   void load()
+  void loadDebugMode()
   refreshTimer = setInterval(() => {
     if (document.visibilityState === 'visible' && !loading.value) void load({ silent: true })
   }, AUTO_REFRESH_MS)
@@ -64,6 +102,7 @@ async function openDetail(_e: Event, row: { id: string }) {
   detail.value = listRow ? { ...listRow, has_req_body: 0, has_resp_body: 0 } : null
   reqBody.value = null
   respBody.value = null
+  responseTab.value = 'response'
   try {
     const full = await api<LlmLogDetail>(`/api/admin/logs/${row.id}`)
     detail.value = full
@@ -139,7 +178,7 @@ const columns = computed(() => [
   { accessorKey: 'cost', header: t('cols.cost') },
 ])
 
-/** 详情里的请求/响应体：能解析成 JSON 就美化缩进，否则原样展示 */
+/** 非流式正文与请求体：能解析成 JSON 就美化缩进，否则原样展示 */
 function formatBody(raw: string | null): string {
   if (!raw) return ''
   try {
@@ -148,10 +187,31 @@ function formatBody(raw: string | null): string {
     return raw
   }
 }
+
+const mergedRespBody = computed(() => {
+  if (respBody.value === null || detail.value === null) return null
+  if (detail.value.stream !== 1) return formatBody(respBody.value)
+  return formatSseResponse(respBody.value, detail.value.protocol)
+})
+
+const responseTabs = computed(() => [
+  { label: t('logs.respBody'), value: 'response', slot: 'response' },
+  { label: t('logs.respBodyRaw'), value: 'raw', slot: 'raw' },
+])
 </script>
 
 <template>
-  <PageHeader :title="t('logs.title')" :description="t('logs.description')" />
+  <PageHeader :title="t('logs.title')" :description="t('logs.description')">
+    <UTooltip :text="t('logs.debugModeHelp')">
+      <USwitch
+        :model-value="debugMode"
+        :label="t('logs.debugMode')"
+        :loading="debugSaving"
+        :disabled="debugLoading || !debugLoaded || debugSaving"
+        @update:model-value="setDebugMode($event === true)"
+      />
+    </UTooltip>
+  </PageHeader>
 
   <UCard>
     <div class="flex flex-wrap items-end gap-3">
@@ -348,7 +408,28 @@ function formatBody(raw: string | null): string {
               <pre class="max-h-72 overflow-auto border-t border-(--ui-border) bg-(--ui-bg-muted) p-3 font-mono text-xs leading-relaxed">{{ formatBody(reqBody) }}</pre>
             </template>
           </UCollapsible>
-          <UCollapsible v-if="respBody !== null" class="rounded-md border border-(--ui-border)">
+          <div v-if="respBody !== null && detail.stream === 1" class="rounded-md border border-(--ui-border)">
+            <UTabs v-model="responseTab" :items="responseTabs" variant="link" class="w-full">
+              <template #response>
+                <div class="border-t border-(--ui-border) bg-(--ui-bg-muted)">
+                  <div v-if="mergedRespBody !== null" class="flex justify-end px-2 pt-1">
+                    <CopyButton :text="mergedRespBody" />
+                  </div>
+                  <pre v-if="mergedRespBody !== null" class="max-h-96 overflow-auto px-3 pb-3 font-mono text-xs leading-relaxed">{{ mergedRespBody }}</pre>
+                  <p v-else class="p-3 text-xs text-(--ui-text-muted)">{{ t('logs.respMergeUnavailable') }}</p>
+                </div>
+              </template>
+              <template #raw>
+                <div class="border-t border-(--ui-border) bg-(--ui-bg-muted)">
+                  <div class="flex justify-end px-2 pt-1">
+                    <CopyButton :text="respBody" />
+                  </div>
+                  <pre class="max-h-96 overflow-auto whitespace-pre-wrap break-all px-3 pb-3 font-mono text-xs leading-relaxed">{{ respBody }}</pre>
+                </div>
+              </template>
+            </UTabs>
+          </div>
+          <UCollapsible v-else-if="respBody !== null" class="rounded-md border border-(--ui-border)">
             <div class="flex cursor-pointer items-center justify-between gap-2 px-3 py-2 hover:bg-(--ui-bg-elevated)">
               <span class="flex items-center gap-1.5 text-xs font-semibold text-(--ui-text-highlighted)">
                 <UIcon name="i-lucide-chevron-right" class="size-4 text-(--ui-text-dimmed) transition-transform [[data-state=open]_&]:rotate-90" />

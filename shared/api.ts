@@ -76,12 +76,13 @@ export interface LlmLogRow {
   cost_pending: number
   error: string | null
   client_ip: string | null
-  /** 1 = 成功请求的缓存率异常（相对对话峰值突降或持续偏低），此时 req_body/resp_body 有值 */
+  /** 1 = 成功请求的缓存率异常（相对对话峰值突降或持续偏低）；成功请求的正文在该标记为 1 或 debugMode 开启时记录 */
   cache_anomaly: number
 }
 
 /**
- * GET /api/admin/logs/:id：列表行 + 正文是否存在（错误请求、缓存率异常请求、TTFT > 5s 的流式请求有值）。
+ * GET /api/admin/logs/:id：列表行 + 正文是否存在（错误请求、缓存率异常请求、TTFT > 5s 的流式请求，
+ * 以及 debugMode 开启时的请求有值）。
  * 正文文本经 GET /api/admin/logs/:id/req_body|resp_body 获取。
  */
 export interface LlmLogDetail extends LlmLogRow {
@@ -208,6 +209,11 @@ export interface AffinitySettings {
 
 export interface GatewaySettings {
   affinity: AffinitySettings
+}
+
+/** GET/PUT /api/admin/settings/debug：开启后成功请求（chat/responses/embedding）也记录请求与响应正文；默认关闭。 */
+export interface DebugModeSettings {
+  debugMode: boolean
 }
 
 /** 未配置亲和性时的默认设置：单条 default rule，按序匹配常见会话标识 header/body 字段。 */

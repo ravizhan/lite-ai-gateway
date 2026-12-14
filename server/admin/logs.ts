@@ -52,22 +52,21 @@ export function registerLogs(app: H3): void {
     }
     const whereSql = where.length > 0 ? ` WHERE ${where.join(' AND ')}` : ''
 
-    const totalRow = await mustGet<{ total: number }>(
-      db,
-      `SELECT count(*) AS total FROM llm_logs${whereSql}`,
-      ...params,
-    )
-    const rows = await db.all<LlmLogRow>(
-      `SELECT ${LIST_COLUMNS} FROM llm_logs${whereSql} ORDER BY ts DESC, id DESC LIMIT ? OFFSET ?`,
-      ...params,
-      limit,
-      offset,
-    )
+    // 计数与分页互不依赖：同一 D1 session 上并发发出，往返重叠（Node 端同样减少串行等待）
+    const [totalRow, rows] = await Promise.all([
+      mustGet<{ total: number }>(db, `SELECT count(*) AS total FROM llm_logs${whereSql}`, ...params),
+      db.all<LlmLogRow>(
+        `SELECT ${LIST_COLUMNS} FROM llm_logs${whereSql} ORDER BY ts DESC, id DESC LIMIT ? OFFSET ?`,
+        ...params,
+        limit,
+        offset,
+      ),
+    ])
     const result: Paged<LlmLogRow> = { rows, total: totalRow.total }
     return result
   })
 
-  // 单条日志详情：只标记正文是否存在（错误请求、缓存率异常请求与 TTFT > 5s 的流式请求有值）
+  // 单条日志详情：只标记正文是否存在（调试模式、错误、缓存率异常与慢 TTFT 请求有值）
   app.get('/api/admin/logs/:id', async (event) => {
     requireAdmin(event)
     const id = routeId(event)

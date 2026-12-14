@@ -9,11 +9,13 @@ import { acquireQueuedConcurrency, type ConcurrencyPermit } from './concurrency.
 import type { RoutedProvider } from './router.ts'
 import { buildUpstreamHeaders } from './provider-headers.ts'
 import { normalizeEmbeddingUsage, type NormalizedUsage } from './usage.ts'
+import { loadDebugMode } from '../settings.ts'
 import {
   callWithRetries,
   cancelBody,
   clientClosedRequest,
   concurrencyStateUnavailable,
+  bodyCaptureLimit,
   detailText,
   disableExhaustedProvider,
   errorMessage,
@@ -21,6 +23,7 @@ import {
   readBodyText,
   readRelayRequestBody,
   resolveRelayRoute,
+  routingStateUnavailable,
   trackPermit,
   upstreamFailed,
   type UpstreamAttempt,
@@ -38,7 +41,7 @@ interface EmbeddingLogEntry {
   usage?: NormalizedUsage
   error?: string | null
   clientIp: string | null
-  /** 仅错误请求（最终状态非 200）记录；成功请求省略 → NULL。落库前经 packLogBody 编码 */
+  /** 错误请求与 debugMode 开启时的请求记录；其余省略 → NULL。落库前经 packLogBody 编码 */
   reqBody?: string | null
   respBody?: string | null
 }
@@ -85,14 +88,27 @@ export async function relayEmbeddings(event: H3Event): Promise<Response> {
   const requestedModel = request.model
 
   const db = getDb(event)
+  // 调试开关与路由查询互不依赖，先发出去与路由解析的 D1 往返重叠
+  const debugModePromise = loadDebugMode(db).then(
+    (debugMode) => ({ ok: true as const, debugMode }),
+    () => ({ ok: false as const }),
+  )
   const route = await resolveRelayRoute(db, requestedModel, 'embedding')
   if (route instanceof Response) return route
   const { model, candidates } = route
 
+  const debugModeResult = await debugModePromise
+  if (!debugModeResult.ok) return routingStateUnavailable()
+  const debugMode = debugModeResult.debugMode
+  const captureLimit = bodyCaptureLimit(debugMode)
+
   const base = { apiKeyId, model, clientIp }
   let attemptedProvider = false
 
-  const logLeaseLost = async (provider: RoutedProvider): Promise<Response> => {
+  const logLeaseLost = async (
+    provider: RoutedProvider,
+    respBody: string | null = null,
+  ): Promise<Response> => {
     await insertLog(event, {
       ...base,
       providerId: provider.id,
@@ -100,6 +116,9 @@ export async function relayEmbeddings(event: H3Event): Promise<Response> {
       status: 503,
       durationMs: Math.round(performance.now() - t0),
       error: sanitizeError('concurrency lease lost'),
+      // 没有上游响应时 respBody 保持 null；debugMode 下至少有请求体
+      reqBody: debugMode ? clientReqBody : null,
+      respBody,
     })
     return concurrencyStateUnavailable()
   }
@@ -186,7 +205,7 @@ export async function relayEmbeddings(event: H3Event): Promise<Response> {
         return { kind: 'leaseLost' }
       }
       if (isProviderFailureStatus(res.status)) {
-        return upstreamFailed(res.status, `${provider.name}: ${res.status}`, await readBodyText(res.body))
+        return upstreamFailed(res.status, `${provider.name}: ${res.status}`, await readBodyText(res.body, captureLimit))
       }
       try {
         const buf = await res.arrayBuffer()
@@ -209,8 +228,10 @@ export async function relayEmbeddings(event: H3Event): Promise<Response> {
       }),
     )
     const leaseLost = result.kind === 'leaseLost' || permit.signal.aborted
+    const lostRespBody =
+      leaseLost && debugMode && result.kind === 'response' ? detailText(result.value.buf, captureLimit) : null
     await permit.release()
-    if (leaseLost) return logLeaseLost(provider)
+    if (leaseLost) return logLeaseLost(provider, lostRespBody)
     if (result.kind === 'failed') {
       if (event.req.signal.aborted) return clientClosedRequest()
       const stateError = await disableExhaustedProvider(db, route, provider.id)
@@ -231,7 +252,7 @@ export async function relayEmbeddings(event: H3Event): Promise<Response> {
         durationMs: Math.round(performance.now() - t0),
         error: sanitizeError(`upstream ${res.status}`),
         reqBody: clientReqBody,
-        respBody: detailText(responseBuffer),
+        respBody: detailText(responseBuffer, captureLimit),
       })
       return new Response(responseBuffer, {
         status: res.status,
@@ -241,7 +262,7 @@ export async function relayEmbeddings(event: H3Event): Promise<Response> {
     }
 
     let responseObject: unknown = null
-    let outgoingBody: BodyInit = responseBuffer
+    let outgoingBody: Uint8Array | ArrayBuffer = responseBuffer
     if (provider.type === 'embedding' && provider.transform_code !== '') {
       try {
         const parsed = JSON.parse(new TextDecoder().decode(responseBuffer)) as unknown
@@ -264,7 +285,7 @@ export async function relayEmbeddings(event: H3Event): Promise<Response> {
           durationMs: Math.round(performance.now() - t0),
           error: sanitizeError(`${provider.name}: response transform failed: ${message}`),
           reqBody: clientReqBody,
-          respBody: detailText(responseBuffer),
+          respBody: detailText(responseBuffer, captureLimit),
         })
         continue
       }
@@ -293,6 +314,9 @@ export async function relayEmbeddings(event: H3Event): Promise<Response> {
         durationMs,
         ttftMs: Math.round(bodyAt - upstreamStart),
         usage,
+        reqBody: debugMode ? clientReqBody : null,
+        // 实际发给客户端的字节：transform 后为转换结果，否则为上游原始响应
+        respBody: debugMode ? detailText(outgoingBody, captureLimit) : null,
       }),
     )
     return new Response(outgoingBody, {

@@ -66,8 +66,11 @@ async function handleStreamableHttp(event: H3Event): Promise<Response> {
   const rawGroup = getRouterParam(event, 'group')
   const group = rawGroup === undefined ? null : decodeURIComponent(rawGroup)
   const isNode = event.runtime?.name === 'node'
-  const servers = await loadServers(db, group)
-  const selection = await loadGroupSelection(db, group)
+  // 两次读取互不依赖：同一 D1 session 上并发发出，只等一次往返
+  const [servers, selection] = await Promise.all([
+    loadServers(db, group),
+    loadGroupSelection(db, group),
+  ])
   const ctx: McpLogContext = { db, groupName: group, waitUntil: (promise) => event.waitUntil(promise) }
 
   // POST 体读一次原文：request_body 要完整原文，且解析结果可作 parsedBody 交给 SDK

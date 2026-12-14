@@ -121,12 +121,19 @@ export async function cancelBody(body: ReadableStream<Uint8Array> | null): Promi
   }
 }
 
-/** 错误详情捕获上限 256KB（超出截断，防止异常大响应撑爆单行） */
-export const MAX_DETAIL_BODY = 256 * 1024
+/** 非调试模式的正文捕获上限 256KB（超出截断，防止异常大响应撑爆单行） */
+const MAX_DETAIL_BODY = 256 * 1024
+/** 调试模式的正文捕获上限 1MB */
+const MAX_DEBUG_BODY = 1024 * 1024
 
-/** 拼接已累积的 chunk 并截断到 MAX_DETAIL_BODY */
-export function concatDetailChunks(chunks: Uint8Array[], len: number): Uint8Array {
-  const all = new Uint8Array(Math.min(len, MAX_DETAIL_BODY))
+/** 正文捕获上限：每个请求按 debugMode 算一次，传给所有捕获点 */
+export function bodyCaptureLimit(debugMode: boolean): number {
+  return debugMode ? MAX_DEBUG_BODY : MAX_DETAIL_BODY
+}
+
+/** 拼接已累积的 chunk，最多 limit 字节 */
+export function concatDetailChunks(chunks: Uint8Array[], len: number, limit: number): Uint8Array {
+  const all = new Uint8Array(Math.min(len, limit))
   let off = 0
   for (const c of chunks) {
     const slice = c.subarray(0, Math.min(c.byteLength, all.byteLength - off))
@@ -137,29 +144,30 @@ export function concatDetailChunks(chunks: Uint8Array[], len: number): Uint8Arra
   return all
 }
 
-/** 错误详情文本：解码并截断到 MAX_DETAIL_BODY */
-export function detailText(bytes: Uint8Array | ArrayBuffer): string {
+/** 响应文本，最多解码 limit 字节 */
+export function detailText(bytes: Uint8Array | ArrayBuffer, limit: number): string {
   const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
-  return new TextDecoder().decode(view.subarray(0, MAX_DETAIL_BODY))
+  return new TextDecoder().decode(view.subarray(0, limit))
 }
 
-/** 读取整个响应体为文本（截断到 MAX_DETAIL_BODY）；仅错误路径调用 */
+/** 读取错误响应为文本，最多读取 limit 字节，其余取消 */
 export async function readBodyText(
   body: ReadableStream<Uint8Array> | null,
+  limit: number,
 ): Promise<string | null> {
   if (!body) return null
   try {
     const reader = body.getReader()
     const chunks: Uint8Array[] = []
     let len = 0
-    while (len < MAX_DETAIL_BODY) {
+    while (len < limit) {
       const { done, value } = await reader.read()
       if (done) break
       chunks.push(value)
       len += value.byteLength
     }
     void reader.cancel().catch(() => {})
-    return detailText(concatDetailChunks(chunks, len))
+    return new TextDecoder().decode(concatDetailChunks(chunks, len, limit))
   } catch {
     return null
   }
@@ -177,7 +185,7 @@ export interface RelayRequestBody {
   /** 解析对象：仅用于 routing/session 状态 */
   body: Record<string, unknown>
   model: string
-  /** 客户端原始请求体文本（仅错误请求落库 req_body） */
+  /** 客户端原始请求体文本（调试模式或错误等需要详情的请求落库 req_body） */
   text: string
 }
 
