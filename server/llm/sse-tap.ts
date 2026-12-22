@@ -5,7 +5,8 @@
  *   流结束后一次性解码解析（CPU O(64KB)，与流长无关）；
  * - responses：每个 chunk 增量喂给 responses-usage 的 SSE/JSON 状态机，只捕获顶层 type
  *   与终止事件里的 response.usage；大事件、大字符串不缓存，内存与流长无关；
- * - 记录首个 chunk 到达时刻（relay 用它减上游发起时刻得到 TTFT）；
+ * - 记录首个输出 token 所在 chunk 的到达时刻（relay 用它减上游发起时刻得到 TTFT；
+ *   由 first-token 增量切帧判定，role-only/元数据帧不算）；
  * - 只保留前 captureLimit 字节的 chunk 引用（不拷贝），供 relay 落库响应体；
  * - 由 tap 自己持有 source.pipeTo(writable)（比 pipeThrough 更稳）：正常结束由 flush 解析；
  *   断流时 pipeTo reject，但老版本 Workers 上客户端取消可能让 pipeTo 在 flush 未执行的情况下
@@ -14,13 +15,14 @@
  * 观察失败不影响已 enqueue 的字节，也不中止转发。
  */
 
+import { createFirstTokenDetector } from './first-token.ts'
 import { createResponsesUsageObserver } from './responses-usage.ts'
 import { concatDetailChunks } from './relay-support.ts'
 
 export interface SseTapResult {
   stream: TransformStream<Uint8Array, Uint8Array>
-  /** 首个 chunk 到达时刻（performance.now()），未收到任何字节时为 null */
-  firstChunkAt: () => number | null
+  /** 首个输出 token 所在 chunk 的到达时刻（performance.now()），未解析到 token 时为 null */
+  firstTokenAt: () => number | null
   /** 流结束后返回观察到的用量；只 settle 一次 */
   finish: () => Promise<{ usageRaw: unknown | null; error: string | null }>
   /** 已转发响应的解码文本：最多前 captureLimit 字节 */
@@ -146,7 +148,8 @@ export function createSseTap(
   captureLimit: number,
 ): SseTapResult {
   const sink = createUsageSink(protocol)
-  let firstChunkMs: number | null = null
+  const firstToken = createFirstTokenDetector(protocol)
+  let firstTokenMs: number | null = null
   const chunks: Uint8Array[] = []
   let captured = 0
   let settled = false
@@ -163,8 +166,8 @@ export function createSseTap(
 
   const stream = new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
-      if (firstChunkMs === null) firstChunkMs = performance.now() // TTFT
       controller.enqueue(chunk) // 字节透传，零改写
+      if (firstTokenMs === null) firstTokenMs = firstToken.write(chunk, performance.now()) // TTFT
       if (captured < captureLimit) {
         chunks.push(chunk)
         captured += chunk.byteLength
@@ -192,7 +195,7 @@ export function createSseTap(
 
   return {
     stream,
-    firstChunkAt: () => firstChunkMs,
+    firstTokenAt: () => firstTokenMs,
     finish: () => finished,
     bodyText: () => new TextDecoder().decode(concatDetailChunks(chunks, captured, captureLimit)),
   }

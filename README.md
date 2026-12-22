@@ -241,7 +241,7 @@ chat 和 responses（含流式）用实际响应那家供应商的价格，故�
 
 #### 日志正文存储
 
-`llm_logs` 默认只为三类请求保存 `req_body`/`resp_body`：失败请求、缓存率异常请求，以及 TTFT 超过 5 秒的流式 chat/responses 请求。非流式请求的 TTFT 就是完整响应到达时间，不按这个条件记录；embeddings 默认只在失败时保存正文。后台「请求日志」页的「调试模式」开关持久保存到 `settings`，开启后所有实际尝试上游的模型请求都保存请求体，有上游响应时保存响应体，包括 chat/responses、embedding、流式断流和并发租约丢失的请求。
+流式请求的 TTFT 是上游首个输出 token 的到达时间：chat 取首个 `delta` 里 role 之外的非空字段（content、reasoning_content、tool_calls 等），responses 取首个 `*.delta` 事件；SSE 注释、role-only 和 created/added 等元数据帧都不算，断流且没出现 token 时为 NULL。`llm_logs` 默认只为三类请求保存 `req_body`/`resp_body`：失败请求、缓存率异常请求，以及 TTFT 超过 5 秒的流式 chat/responses 请求。非流式请求没有独立的 token 到达时刻，TTFT 记录为完整响应到达时间，不按这个条件记录；embeddings 默认只在失败时保存正文。后台「请求日志」页的「调试模式」开关持久保存到 `settings`，开启后所有实际尝试上游的模型请求都保存请求体，有上游响应时保存响应体，包括 chat/responses、embedding、流式断流和并发租约丢失的请求。
 
 调试模式下响应体最多保留前 1MB，流式请求保存原始 SSE；关闭调试模式时最多保存前 256KB。请求体和响应体各自压缩后超过 960KB 时，写入日志前从尾部截断。详情弹窗的「响应体」把流式 Chat 的 choices/delta 合并成非流式形式的 JSON，把 Responses 的完成事件还原为完整响应对象并格式化；「响应体（原始）」展示保存的 SSE 原文。无法从截断或不完整的 SSE 合成时保留原文供排查。
 

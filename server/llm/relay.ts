@@ -71,7 +71,7 @@ interface LogEntry {
   respBody?: string | null
 }
 
-/** 首字耗时超过该值的流式请求记录请求/响应正文（非流式 TTFT 即整体耗时，不按此记录；debugMode 开启时所有成功请求记录） */
+/** 首 token 耗时超过该值的流式请求记录请求/响应正文（非流式 TTFT 即整体耗时，不按此记录；debugMode 开启时所有成功请求记录） */
 const SLOW_TTFT_MS = 5000
 
 /** 一次上游尝试的可交付结果：非流式 2xx 已读完 buf；流式 2xx 保证 res.body 非空；透传 4xx 未读 body */
@@ -430,6 +430,7 @@ async function relay(event: H3Event, opts: RelayOpts): Promise<Response> {
 
     const attempt = async (): Promise<UpstreamAttempt<RelayAttempt>> => {
       // TTFT 计时起点：从发起上游连接起算；此前的 body 解析、路由、并发租约、重试等待不计入
+      // 流式终点为首个输出 token 所在 chunk 的到达时刻（见 sse-tap/first-token），非流式为完整响应到达
       const upstreamStart = performance.now()
       let res: Response
       try {
@@ -597,8 +598,8 @@ async function relay(event: H3Event, opts: RelayOpts): Promise<Response> {
         await permit.release()
         const endAt = performance.now()
         const durationMs = Math.round(endAt - t0)
-        const first = tap.firstChunkAt()
-        const ttftMs = first !== null ? Math.round(first - upstreamStart) : null
+        const firstTokenAt = tap.firstTokenAt()
+        const ttftMs = firstTokenAt !== null ? Math.round(firstTokenAt - upstreamStart) : null
         const usage =
           opts.protocol === 'chat'
             ? normalizeChatUsage(usageRaw)
