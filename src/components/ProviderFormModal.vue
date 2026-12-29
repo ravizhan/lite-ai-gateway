@@ -26,6 +26,7 @@ const form = reactive({
   base_url: '',
   api_key: '',
   supports_responses: false,
+  mistral_vibe: false,
   timeout_ms: 0,
   max_concurrency: 0,
   transform_code: '',
@@ -133,6 +134,7 @@ watch(open, (v) => {
   form.base_url = props.provider?.base_url ?? ''
   form.api_key = ''
   form.supports_responses = (props.provider?.supports_responses ?? 0) === 1
+  form.mistral_vibe = (props.provider?.mistral_vibe ?? 0) === 1
   form.timeout_ms = props.provider?.timeout_ms ?? 0
   form.max_concurrency = props.provider?.max_concurrency ?? 0
   form.transform_code = props.provider?.transform_code ?? ''
@@ -169,6 +171,7 @@ async function submit() {
       name: form.name.trim(),
       base_url: form.base_url.trim(),
       supports_responses: isEmbedding.value ? 0 : form.supports_responses ? 1 : 0,
+      mistral_vibe: isEmbedding.value ? 0 : form.mistral_vibe ? 1 : 0,
       timeout_ms: Number(form.timeout_ms) || 0,
       max_concurrency: Number(form.max_concurrency) || 0,
       transform_code: isEmbedding.value ? form.transform_code : '',
@@ -324,6 +327,13 @@ async function submit() {
         </UFormField>
         <UFormField v-else :label="t('providerForm.supportsResponses')" :help="t('providerForm.supportsResponsesHelp')">
           <USwitch v-model="form.supports_responses" />
+        </UFormField>
+        <UFormField
+          v-if="!isEmbedding"
+          :label="t('providerForm.mistralVibe')"
+          :help="t('providerForm.mistralVibeHelp')"
+        >
+          <USwitch v-model="form.mistral_vibe" />
         </UFormField>
         <UFormField v-if="props.provider" :label="t('common.enabled')">
           <USwitch v-model="form.enabled" />

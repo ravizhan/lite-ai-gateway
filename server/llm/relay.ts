@@ -16,6 +16,7 @@ import {
 import type { RoutedProvider } from './router.ts'
 import { buildUpstreamHeaders } from './provider-headers.ts'
 import { mergeProviderExtraBody, parseProviderExtraBody } from './provider-body.ts'
+import { applyMistralVibe } from './mistral-vibe.ts'
 import { loadRelaySettings } from '../settings.ts'
 import {
   calcTps,
@@ -422,13 +423,20 @@ async function relay(event: H3Event, opts: RelayOpts): Promise<Response> {
     triedProviderIds.add(provider.id)
     attemptedUpstream = true
 
-    // alias 映射或附加请求体需要时重写 body；两者都不需要时保留原始字节透传
+    // alias 映射、附加请求体或 Mistral Vibe 兼容需要时重写 body；都不需要时保留原始字节透传
     const extraBody = parseProviderExtraBody(provider.extra_body)
-    const rewriteBody = provider.upstream_model !== requestedModel || Object.keys(extraBody).length > 0
+    const hasExtraBody = Object.keys(extraBody).length > 0
+    const modelChanged = provider.upstream_model !== requestedModel
+    const mergedBody = hasExtraBody || modelChanged
+      ? mergeProviderExtraBody({ ...body, model: provider.upstream_model }, extraBody)
+      : body
+    // Vibe 改写只复制被改动的层级，不会污染共享的 body；切换下一个 provider 时仍用原始请求体
+    const vibe = provider.mistral_vibe === 1 && opts.protocol === 'chat'
+      ? applyMistralVibe(mergedBody)
+      : null
+    const rewriteBody = hasExtraBody || modelChanged || vibe?.changed === true
     const upstreamBody = rewriteBody
-      ? new TextEncoder().encode(
-          JSON.stringify(mergeProviderExtraBody({ ...body, model: provider.upstream_model }, extraBody)),
-        )
+      ? new TextEncoder().encode(JSON.stringify(vibe ? vibe.body : mergedBody))
       : rawBody
     const leaseSignal = AbortSignal.any([event.req.signal, permit.signal])
 

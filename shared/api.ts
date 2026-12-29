@@ -20,6 +20,8 @@ export interface ProviderRow {
   headers: string
   /** JSON 对象文本：合并进每个上游请求体，同名覆盖客户端值（model/stream 除外） */
   extra_body: string
+  /** 1 = /v1/chat/completions 应用 Mistral Vibe 兼容改写（metadata.call_source=vibe_code + 严格字段规整） */
+  mistral_vibe: number
   created_at: string
 }
 

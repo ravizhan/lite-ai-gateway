@@ -24,6 +24,7 @@ const providerSchema = z.object({
   transform_code: z.string().max(64 * 1024).optional(),
   headers: z.string().optional(),
   extra_body: z.string().max(64 * 1024).optional(),
+  mistral_vibe: z.union([z.literal(0), z.literal(1)]).optional(),
 })
 const providerPatchSchema = providerSchema.partial()
 
@@ -123,8 +124,8 @@ export function registerProviders(app: H3): void {
     const db = getDb(event)
     await db.run(
       `INSERT INTO providers
-         (name, base_url, api_key, type, enabled, supports_responses, timeout_ms, max_concurrency, transform_code, headers, extra_body)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (name, base_url, api_key, type, enabled, supports_responses, timeout_ms, max_concurrency, transform_code, headers, extra_body, mistral_vibe)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       body.name,
       normalizeBaseUrl(body.base_url),
       body.api_key,
@@ -136,6 +137,7 @@ export function registerProviders(app: H3): void {
       type === 'embedding' ? (body.transform_code ?? '') : '',
       normalizeHeaders(body.headers ?? '{}'),
       normalizeExtraBody(body.extra_body ?? '{}'),
+      type === 'llm' ? (body.mistral_vibe ?? 0) : 0,
     )
     // name 唯一，回查拿完整行（含 created_at）
     return mustGet<ProviderRow>(db, `SELECT * FROM providers WHERE name = ?`, body.name)
@@ -203,6 +205,10 @@ export function registerProviders(app: H3): void {
     if (body.extra_body !== undefined) {
       sets.push('extra_body = ?')
       params.push(normalizeExtraBody(body.extra_body))
+    }
+    if (body.mistral_vibe !== undefined || typeChanged) {
+      sets.push('mistral_vibe = ?')
+      params.push(type === 'llm' ? (body.mistral_vibe ?? current.mistral_vibe) : 0)
     }
     if (sets.length > 0) {
       await db.run(`UPDATE providers SET ${sets.join(', ')} WHERE id = ?`, ...params, id)

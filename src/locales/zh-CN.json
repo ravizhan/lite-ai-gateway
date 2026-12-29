@@ -130,6 +130,8 @@
     "transformCodeHelp": "可选的 Embedding 请求与响应转换函数。接收 JSON 正文并返回改写后的正文。函数应无副作用，全局状态可能在调用之间保留。留空则透传。",
     "supportsResponses": "支持 Responses API",
     "supportsResponsesHelp": "仅适用于 LLM 请求。",
+    "mistralVibe": "Mistral Vibe 兼容",
+    "mistralVibeHelp": "仅对 LLM 提供商的 chat completions 生效。写入 metadata.call_source=\"vibe_code\"，并规整 Mistral 严格校验的字段（thinking 历史、cache_control、developer 角色、别名）。Responses 和 embeddings 不受影响。",
     "updated": "提供商已更新",
     "created": "提供商已创建",
     "saveFailed": "保存提供商失败"

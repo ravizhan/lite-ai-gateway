@@ -130,6 +130,8 @@
     "transformCodeHelp": "Optional JavaScript function for embedding requests and responses. It receives the JSON body and returns the rewritten body. Keep it free of side effects: global state may persist between calls. Leave blank to pass through.",
     "supportsResponses": "Supports Responses API",
     "supportsResponsesHelp": "Only applies to LLM requests.",
+    "mistralVibe": "Mistral Vibe compatibility",
+    "mistralVibeHelp": "Only applies to LLM providers' chat completions. Adds metadata.call_source=\"vibe_code\" and normalizes Mistral-strict fields (thinking history, cache_control, developer role, aliases). Responses and embeddings are unchanged.",
     "updated": "Provider updated",
     "created": "Provider created",
     "saveFailed": "Failed to save provider"

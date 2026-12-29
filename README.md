@@ -172,12 +172,15 @@ cd pkg && ./lite-ai-gateway-linux-x64
 
 每个供应商可以附加一组自定义请求头，在后台以键值对编辑。chat/responses、embedding 和模型发现请求都会带上这些头；与网关默认头（`Authorization`、`Content-Type`、`Accept-Encoding: identity`）同名时，以自定义值为准。
 
-同一组折叠区里还能配置附加请求体：一段 JSON 对象，chat/responses 与 embedding 请求会在发往上游前把它合并进请求体。同名键以附加值为准，但 `model` 和 `stream` 由网关控制，不允许在这里设置。模型发现是 GET 请求，不会应用附加请求体。两个字段都是新增列，已有数据库需要手动执行：
+同一组折叠区里还能配置附加请求体：一段 JSON 对象，chat/responses 与 embedding 请求会在发往上游前把它合并进请求体。同名键以附加值为准，但 `model` 和 `stream` 由网关控制，不允许在这里设置。模型发现是 GET 请求，不会应用附加请求体。三个字段都是新增列，已有数据库需要手动执行：
 
 ```sql
 ALTER TABLE providers ADD COLUMN headers TEXT NOT NULL DEFAULT '{}';
 ALTER TABLE providers ADD COLUMN extra_body TEXT NOT NULL DEFAULT '{}';
+ALTER TABLE providers ADD COLUMN mistral_vibe INTEGER NOT NULL DEFAULT 0;
 ```
+
+LLM 供应商还可以打开 Mistral Vibe 兼容，只对 `/v1/chat/completions` 生效。打开后，网关在合并附加请求体之后、发往上游之前写入 `metadata.call_source = "vibe_code"`，并把 assistant 历史的 `reasoning_content`、`reasoning`、`reasoning_details` 转成 `thinking` 内容块，删除 `cache_control`、`refusal` 和非 tool 消息的 `name`。同时把 `max_completion_tokens`、`max_output_tokens`、`maxOutputTokens` 映射到 `max_tokens`，`seed` 映射到 `random_seed`，`stop_sequences`、`stopSequences` 映射到 `stop`，`topP`、`topK` 映射到 `top_p`、`top_k`，`reasoning.effort` 映射到 `reasoning_effort`，并删除 `store`、`stream_options`、`user`、`logit_bias`、`prompt_cache_retention`、`safety_identifier`。`tools`、`tool_choice`、`response_format` 原样保留；图片裁剪和 Responses、embeddings 不在这个开关范围内。
 
 ```bash
 curl http://localhost:8788/v1/chat/completions \

@@ -10,9 +10,10 @@
 -- 缺 MCP 日志正文列的存量库另需：
 --   ALTER TABLE mcp_logs ADD COLUMN request_body BLOB;
 --   ALTER TABLE mcp_logs ADD COLUMN response_body BLOB;
--- 缺供应商自定义请求头/附加请求体的存量库另需：
+-- 缺供应商自定义请求头/附加请求体/Mistral Vibe 开关的存量库另需：
 --   ALTER TABLE providers ADD COLUMN headers TEXT NOT NULL DEFAULT '{}';
 --   ALTER TABLE providers ADD COLUMN extra_body TEXT NOT NULL DEFAULT '{}';
+--   ALTER TABLE providers ADD COLUMN mistral_vibe INTEGER NOT NULL DEFAULT 0;
 -- 缺缓存率异常监控的存量库另需（之后执行本文件创建 llm_cache_watch）：
 -- 缺缓存率异常监控的存量库另需（llm_cache_watch 建表语句见 README「缓存率异常」）：
 --   ALTER TABLE llm_logs ADD COLUMN cache_anomaly INTEGER NOT NULL DEFAULT 0;
@@ -35,6 +36,7 @@ CREATE TABLE IF NOT EXISTS providers (
   transform_code TEXT NOT NULL DEFAULT '', -- 仅 embedding 类型生效；空 = 纯透传
   headers TEXT NOT NULL DEFAULT '{}', -- 附加到每个上游请求的请求头（JSON 对象文本）；同名覆盖默认头
   extra_body TEXT NOT NULL DEFAULT '{}', -- 合并进每个上游请求体的 JSON 对象文本；同名覆盖客户端值（model/stream 除外）
+  mistral_vibe INTEGER NOT NULL DEFAULT 0, -- 1 = chat/completions 应用 Mistral Vibe 兼容改写（metadata.call_source=vibe_code + 严格字段规整）
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
