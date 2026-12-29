@@ -23,6 +23,7 @@ const providerSchema = z.object({
   max_concurrency: z.number().int().min(0).optional(),
   transform_code: z.string().max(64 * 1024).optional(),
   headers: z.string().optional(),
+  extra_body: z.string().max(64 * 1024).optional(),
 })
 const providerPatchSchema = providerSchema.partial()
 
@@ -75,6 +76,28 @@ function normalizeHeaders(raw: string): string {
   return JSON.stringify(headers)
 }
 
+/** model/stream 由网关决定，附加请求体不允许覆盖 */
+const RESERVED_EXTRA_BODY_KEYS = ['model', 'stream']
+
+/** 校验并规范化后台提交的附加请求体 JSON：必须是对象，且不能设置 model/stream */
+function normalizeExtraBody(raw: string): string {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    throw new HTTPError({ status: 400, message: 'extra_body must be a JSON object' })
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new HTTPError({ status: 400, message: 'extra_body must be a JSON object' })
+  }
+  for (const key of RESERVED_EXTRA_BODY_KEYS) {
+    if (key in parsed) {
+      throw new HTTPError({ status: 400, message: `extra_body must not include ${key}` })
+    }
+  }
+  return JSON.stringify(parsed)
+}
+
 export function registerProviders(app: H3): void {
   // 供应商列表：带每个供应商的模型数（单条聚合 SQL）
   app.get('/api/admin/providers', async (event) => {
@@ -100,8 +123,8 @@ export function registerProviders(app: H3): void {
     const db = getDb(event)
     await db.run(
       `INSERT INTO providers
-         (name, base_url, api_key, type, enabled, supports_responses, timeout_ms, max_concurrency, transform_code, headers)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (name, base_url, api_key, type, enabled, supports_responses, timeout_ms, max_concurrency, transform_code, headers, extra_body)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       body.name,
       normalizeBaseUrl(body.base_url),
       body.api_key,
@@ -112,6 +135,7 @@ export function registerProviders(app: H3): void {
       body.max_concurrency ?? 0,
       type === 'embedding' ? (body.transform_code ?? '') : '',
       normalizeHeaders(body.headers ?? '{}'),
+      normalizeExtraBody(body.extra_body ?? '{}'),
     )
     // name 唯一，回查拿完整行（含 created_at）
     return mustGet<ProviderRow>(db, `SELECT * FROM providers WHERE name = ?`, body.name)
@@ -175,6 +199,10 @@ export function registerProviders(app: H3): void {
     if (body.headers !== undefined) {
       sets.push('headers = ?')
       params.push(normalizeHeaders(body.headers))
+    }
+    if (body.extra_body !== undefined) {
+      sets.push('extra_body = ?')
+      params.push(normalizeExtraBody(body.extra_body))
     }
     if (sets.length > 0) {
       await db.run(`UPDATE providers SET ${sets.join(', ')} WHERE id = ?`, ...params, id)

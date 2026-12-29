@@ -119,6 +119,9 @@
     "headerName": "Header name",
     "headerValue": "Value",
     "addHeader": "Add header",
+    "advanced": "Custom request headers & body",
+    "extraBody": "Extra request body",
+    "extraBodyHelp": "JSON object merged into every chat, responses and embedding request body before it reaches the upstream. Matching keys override client values; model and stream are managed by the gateway. Leave blank to send the request unchanged.",
     "timeout": "Timeout (ms)",
     "timeoutHelp": "0 = no limit; applies to non-streaming, discovery and tests",
     "maxConcurrency": "Max concurrency",
@@ -531,6 +534,9 @@
     "apiKeyRequired": "API Key is required",
     "headerNameRequired": "Header name is required",
     "headerNameInvalid": "Invalid header name",
-    "headerDuplicate": "Duplicate header name"
+    "headerDuplicate": "Duplicate header name",
+    "invalidJson": "Invalid JSON",
+    "extraBodyObject": "Must be a JSON object",
+    "extraBodyReserved": "model and stream are managed by the gateway and cannot be set here"
   }
 }

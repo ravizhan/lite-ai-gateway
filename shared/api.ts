@@ -18,6 +18,8 @@ export interface ProviderRow {
   transform_code: string
   /** JSON 对象文本：附加到每个上游请求的请求头，同名覆盖默认头 */
   headers: string
+  /** JSON 对象文本：合并进每个上游请求体，同名覆盖客户端值（model/stream 除外） */
+  extra_body: string
   created_at: string
 }
 

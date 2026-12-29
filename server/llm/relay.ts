@@ -15,6 +15,7 @@ import {
 } from './session-affinity.ts'
 import type { RoutedProvider } from './router.ts'
 import { buildUpstreamHeaders } from './provider-headers.ts'
+import { mergeProviderExtraBody, parseProviderExtraBody } from './provider-body.ts'
 import { loadRelaySettings } from '../settings.ts'
 import {
   calcTps,
@@ -421,11 +422,14 @@ async function relay(event: H3Event, opts: RelayOpts): Promise<Response> {
     triedProviderIds.add(provider.id)
     attemptedUpstream = true
 
-    // alias 映射（或 provider/model 显式选择）导致上游模型 id 与客户端请求不同时，重写 body 里的 model 字段
-    const upstreamBody =
-      provider.upstream_model === requestedModel
-        ? rawBody
-        : new TextEncoder().encode(JSON.stringify({ ...body, model: provider.upstream_model }))
+    // alias 映射或附加请求体需要时重写 body；两者都不需要时保留原始字节透传
+    const extraBody = parseProviderExtraBody(provider.extra_body)
+    const rewriteBody = provider.upstream_model !== requestedModel || Object.keys(extraBody).length > 0
+    const upstreamBody = rewriteBody
+      ? new TextEncoder().encode(
+          JSON.stringify(mergeProviderExtraBody({ ...body, model: provider.upstream_model }, extraBody)),
+        )
+      : rawBody
     const leaseSignal = AbortSignal.any([event.req.signal, permit.signal])
 
     const attempt = async (): Promise<UpstreamAttempt<RelayAttempt>> => {

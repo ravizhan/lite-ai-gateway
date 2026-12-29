@@ -8,6 +8,7 @@ import { gatewayError } from '../../shared/api.ts'
 import { acquireQueuedConcurrency, type ConcurrencyPermit } from './concurrency.ts'
 import type { RoutedProvider } from './router.ts'
 import { buildUpstreamHeaders } from './provider-headers.ts'
+import { mergeProviderExtraBody, parseProviderExtraBody } from './provider-body.ts'
 import { normalizeEmbeddingUsage, type NormalizedUsage } from './usage.ts'
 import { loadDebugMode } from '../settings.ts'
 import {
@@ -145,13 +146,13 @@ export async function relayEmbeddings(event: H3Event): Promise<Response> {
     trackPermit(event, permit)
     attemptedProvider = true
 
-    // alias 映射（或 provider/model 显式选择）导致上游模型 id 与客户端请求不同时，重写 body 里的 model 字段
-    const bodyForProvider =
-      provider.upstream_model !== requestedModel ? { ...body, model: provider.upstream_model } : body
-    let upstreamBody: BodyInit =
-      provider.upstream_model !== requestedModel
-        ? new TextEncoder().encode(JSON.stringify(bodyForProvider))
-        : rawBody
+    // alias 映射或附加请求体需要时重写 body；transform 接收合并后的正文
+    const extraBody = parseProviderExtraBody(provider.extra_body)
+    const rewriteBody = provider.upstream_model !== requestedModel || Object.keys(extraBody).length > 0
+    const bodyForProvider = rewriteBody
+      ? mergeProviderExtraBody({ ...body, model: provider.upstream_model }, extraBody)
+      : body
+    let upstreamBody: BodyInit = rewriteBody ? new TextEncoder().encode(JSON.stringify(bodyForProvider)) : rawBody
     if (provider.type === 'embedding' && provider.transform_code !== '') {
       try {
         const transformed = await evalTransform(provider.transform_code, bodyForProvider)

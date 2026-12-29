@@ -119,6 +119,9 @@
     "headerName": "请求头名称",
     "headerValue": "值",
     "addHeader": "添加请求头",
+    "advanced": "自定义请求头与请求体",
+    "extraBody": "附加请求体",
+    "extraBodyHelp": "JSON 对象，在发往上游前合并进每个 chat、responses 与 embedding 请求体。同名键覆盖客户端值；model 与 stream 由网关控制。留空则原样发送请求体。",
     "timeout": "超时（毫秒）",
     "timeoutHelp": "0 = 不限；仅对非流式、发现与测试生效",
     "maxConcurrency": "最大并发",
@@ -531,6 +534,9 @@
     "apiKeyRequired": "API 密钥必填",
     "headerNameRequired": "请求头名称必填",
     "headerNameInvalid": "请求头名称无效",
-    "headerDuplicate": "请求头名称重复"
+    "headerDuplicate": "请求头名称重复",
+    "invalidJson": "JSON 格式无效",
+    "extraBodyObject": "必须是 JSON 对象",
+    "extraBodyReserved": "model 与 stream 由网关控制，不能在这里设置"
   }
 }
