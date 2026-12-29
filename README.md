@@ -170,6 +170,12 @@ cd pkg && ./lite-ai-gateway-linux-x64
 
 所有 `/v1` 端点都用 `api_keys` 表里的密钥认证，密钥在后台「API 密钥」页创建。供应商分 `llm` 和 `embedding` 两类，可随时启停，也能用 `/models` 把上游模型一键登记进来。
 
+每个密钥可以绑定一组可调用的模型，取值是模型目录里的对外 id（配置了 alias 时用 alias）。绑定后 `/v1/models` 只列出这些模型，chat、responses 和 embeddings 请求其他模型返回 403；显式 `provider/model` 请求校验斜杠后的模型 id。不选任何模型表示不限制。已有数据库需要手动执行：
+
+```sql
+ALTER TABLE api_keys ADD COLUMN allowed_models TEXT NOT NULL DEFAULT '[]';
+```
+
 每个供应商可以附加一组自定义请求头，在后台以键值对编辑。chat/responses、embedding 和模型发现请求都会带上这些头；与网关默认头（`Authorization`、`Content-Type`、`Accept-Encoding: identity`）同名时，以自定义值为准。
 
 同一组折叠区里还能配置附加请求体：一段 JSON 对象，chat/responses 与 embedding 请求会在发往上游前把它合并进请求体。同名键以附加值为准，但 `model` 和 `stream` 由网关控制，不允许在这里设置。模型发现是 GET 请求，不会应用附加请求体。三个字段都是新增列，已有数据库需要手动执行：

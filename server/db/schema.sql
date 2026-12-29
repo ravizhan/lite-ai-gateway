@@ -10,6 +10,8 @@
 -- 缺 MCP 日志正文列的存量库另需：
 --   ALTER TABLE mcp_logs ADD COLUMN request_body BLOB;
 --   ALTER TABLE mcp_logs ADD COLUMN response_body BLOB;
+-- 缺按密钥限制可用模型的存量库另需：
+--   ALTER TABLE api_keys ADD COLUMN allowed_models TEXT NOT NULL DEFAULT '[]';
 -- 缺供应商自定义请求头/附加请求体/Mistral Vibe 开关的存量库另需：
 --   ALTER TABLE providers ADD COLUMN headers TEXT NOT NULL DEFAULT '{}';
 --   ALTER TABLE providers ADD COLUMN extra_body TEXT NOT NULL DEFAULT '{}';
@@ -97,6 +99,7 @@ CREATE TABLE IF NOT EXISTS api_keys (
   name TEXT NOT NULL,
   key TEXT NOT NULL UNIQUE,
   enabled INTEGER NOT NULL DEFAULT 1,
+  allowed_models TEXT NOT NULL DEFAULT '[]', -- 允许调用的对外模型 id（JSON 数组文本）；[] = 不限制
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 

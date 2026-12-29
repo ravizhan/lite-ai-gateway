@@ -9,11 +9,14 @@ import type { ApiKeyRow } from '../../shared/api.ts'
 
 const keySchema = z.object({
   name: z.string().min(1),
+  /** 允许调用的对外模型 id；空数组/省略 = 不限制 */
+  allowed_models: z.array(z.string().min(1)).optional(),
 })
 
 const keyPatchSchema = z.object({
   name: z.string().min(1).optional(),
   enabled: z.union([z.literal(0), z.literal(1)]).optional(),
+  allowed_models: z.array(z.string().min(1)).optional(),
 })
 
 export function registerKeys(app: H3): void {
@@ -29,7 +32,12 @@ export function registerKeys(app: H3): void {
     const body = parseBody(keySchema, await readBody(event))
     const db = getDb(event)
     const key = generateApiKey()
-    await db.run(`INSERT INTO api_keys (name, key) VALUES (?, ?)`, body.name, key)
+    await db.run(
+      `INSERT INTO api_keys (name, key, allowed_models) VALUES (?, ?, ?)`,
+      body.name,
+      key,
+      JSON.stringify(body.allowed_models ?? []),
+    )
     // key 唯一，回查拿完整行（含 created_at）
     return mustGet<ApiKeyRow>(db, `SELECT * FROM api_keys WHERE key = ?`, key)
   })
@@ -51,6 +59,10 @@ export function registerKeys(app: H3): void {
     if (body.enabled !== undefined) {
       sets.push('enabled = ?')
       params.push(body.enabled)
+    }
+    if (body.allowed_models !== undefined) {
+      sets.push('allowed_models = ?')
+      params.push(JSON.stringify(body.allowed_models))
     }
     if (sets.length > 0) {
       await db.run(`UPDATE api_keys SET ${sets.join(', ')} WHERE id = ?`, ...params, id)

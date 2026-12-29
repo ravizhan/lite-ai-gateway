@@ -94,7 +94,12 @@ export async function relayEmbeddings(event: H3Event): Promise<Response> {
     (debugMode) => ({ ok: true as const, debugMode }),
     () => ({ ok: false as const }),
   )
-  const route = await resolveRelayRoute(db, requestedModel, 'embedding')
+  const route = await resolveRelayRoute(
+    db,
+    requestedModel,
+    'embedding',
+    event.context.allowedModels as string[],
+  )
   if (route instanceof Response) return route
   const { model, candidates } = route
 

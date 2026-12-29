@@ -210,7 +210,12 @@ async function relay(event: H3Event, opts: RelayOpts): Promise<Response> {
     () => ({ ok: false as const }),
   )
   // model = 对外模型 id（路由/计费/并发/日志统一使用）；upstream_model 由各 provider 行的 alias 映射决定
-  const route = await resolveRelayRoute(db, requestedModel, opts.protocol)
+  const route = await resolveRelayRoute(
+    db,
+    requestedModel,
+    opts.protocol,
+    event.context.allowedModels as string[],
+  )
   if (route instanceof Response) return route
   const { model, candidates, explicitSelection } = route
   const requestPath = `/v1${opts.path}`

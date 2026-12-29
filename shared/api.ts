@@ -55,7 +55,15 @@ export interface ApiKeyRow {
   name: string
   key: string
   enabled: number
+  /** 允许调用的对外模型 id（JSON 数组文本）；空数组 = 不限制 */
+  allowed_models: string
   created_at: string
+}
+
+/** 解析 api_keys.allowed_models 的 JSON 文本；空数组表示该 key 可调用全部模型 */
+export function parseAllowedModels(raw: string): string[] {
+  const value: unknown = JSON.parse(raw)
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
 }
 
 export interface LlmLogRow {

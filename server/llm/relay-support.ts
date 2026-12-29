@@ -222,28 +222,39 @@ export interface ResolvedRoute {
   explicitSelection: boolean
 }
 
-/** 解析候选 provider；路由状态不可用 → 503，无候选 → 404。 */
+/**
+ * 解析候选 provider；路由状态不可用 → 503，无候选 → 404。
+ * allowedModels 非空时只允许其中的对外模型 id（显式 provider/model 校验斜杠后的模型 id），
+ * 其余模型直接返回 403。
+ */
 export async function resolveRelayRoute(
   db: Db,
   requestedModel: string,
   protocol: RouteProtocol,
+  allowedModels: readonly string[],
 ): Promise<ResolvedRoute | Response> {
   try {
     const explicit = await resolveExplicitRoute(db, requestedModel, protocol)
+    let resolved: ResolvedRoute
     if (explicit.matched) {
       if (!explicit.provider) return gatewayError(explicit.status, explicit.message)
-      return { model: explicit.model, candidates: [explicit.provider], explicitSelection: true }
+      resolved = { model: explicit.model, candidates: [explicit.provider], explicitSelection: true }
+    } else {
+      const routed = await resolveRoute(db, requestedModel)
+      const candidates =
+        protocol === 'responses'
+          ? routed.filter((provider) => provider.type === 'llm' && provider.supports_responses === 1)
+          : routed
+      if (candidates.length === 0) {
+        return gatewayError(404, `no provider for model ${requestedModel}`)
+      }
+      resolved = { model: requestedModel, candidates, explicitSelection: false }
     }
 
-    const routed = await resolveRoute(db, requestedModel)
-    const candidates =
-      protocol === 'responses'
-        ? routed.filter((provider) => provider.type === 'llm' && provider.supports_responses === 1)
-        : routed
-    if (candidates.length === 0) {
-      return gatewayError(404, `no provider for model ${requestedModel}`)
+    if (allowedModels.length > 0 && !allowedModels.includes(resolved.model)) {
+      return gatewayError(403, `model ${resolved.model} is not allowed for this API key`)
     }
-    return { model: requestedModel, candidates, explicitSelection: false }
+    return resolved
   } catch {
     return routingStateUnavailable()
   }

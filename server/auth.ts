@@ -1,5 +1,6 @@
 import { createError, onRequest, type H3Event } from 'h3'
 import { getDb } from './db/index.ts'
+import { parseAllowedModels } from '../shared/api.ts'
 
 /** 管理端 token：Workers 取 env（wrangler vars / secret），Node 取 process.env */
 function adminToken(event: H3Event): string | undefined {
@@ -29,20 +30,24 @@ function bearerToken(event: H3Event): string | undefined {
   return m ? m[1].trim() : undefined
 }
 
-/** LLM 端点认证：查 api_keys（enabled=1），命中挂 event.context.apiKeyId */
+/**
+ * LLM/MCP 端点认证：查 api_keys（enabled=1），命中挂 event.context.apiKeyId，
+ * 并把该 key 允许的模型解析成 allowedModels（空数组 = 不限制）。
+ */
 export async function requireApiKey(event: H3Event): Promise<void> {
   const token = bearerToken(event)
   if (!token) {
     throw createError({ status: 401, message: 'unauthorized' })
   }
-  const row = await getDb(event).get<{ id: number }>(
-    'SELECT id FROM api_keys WHERE key = ? AND enabled = 1',
+  const row = await getDb(event).get<{ id: number; allowed_models: string }>(
+    'SELECT id, allowed_models FROM api_keys WHERE key = ? AND enabled = 1',
     token,
   )
   if (!row) {
     throw createError({ status: 401, message: 'unauthorized' })
   }
   event.context.apiKeyId = row.id
+  event.context.allowedModels = parseAllowedModels(row.allowed_models)
 }
 
 // 中间件工厂：app.use('/api/admin/**', adminMw) / app.use('/v1/**', apiKeyMw) / app.use('/mcp/**', apiKeyMw)
