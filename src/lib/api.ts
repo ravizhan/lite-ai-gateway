@@ -1,4 +1,4 @@
-/** 轻量 fetch 封装：自动带 Bearer、同源 baseURL、401 清 token 跳登录、错误 toast */
+/** 轻量 fetch 封装：自动带 Bearer、同源 baseURL、401 清 token 跳登录 */
 import { useAuthStore } from '../stores/auth'
 
 /** 接口请求失败；调用方统一按 Error.message 展示 */
@@ -8,9 +8,11 @@ interface ApiOptions {
   method?: string
   body?: unknown
   query?: Record<string, string | number | undefined | null>
+  signal?: AbortSignal
 }
 
-async function request(path: string, options: ApiOptions): Promise<{ res: Response; text: string }> {
+/** 保留成功响应的正文流和响应头；鉴权和错误处理与普通管理接口一致。 */
+export async function apiResponse(path: string, options: ApiOptions = {}): Promise<Response> {
   const auth = useAuthStore()
   const url = new URL(path, window.location.origin)
   for (const [k, v] of Object.entries(options.query ?? {})) {
@@ -23,6 +25,7 @@ async function request(path: string, options: ApiOptions): Promise<{ res: Respon
     method: options.method ?? 'GET',
     headers,
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+    signal: options.signal,
   })
   if (res.status === 401) {
     auth.logout()
@@ -30,8 +33,8 @@ async function request(path: string, options: ApiOptions): Promise<{ res: Respon
     if (window.location.pathname !== '/login') window.location.href = '/login'
     throw new ApiError('unauthorized')
   }
-  const text = await res.text()
   if (!res.ok) {
+    const text = await res.text()
     let data: unknown
     try { data = JSON.parse(text) } catch { data = undefined }
     const msg = (data as { error?: { message?: string }; message?: string } | undefined)?.error?.message
@@ -39,11 +42,11 @@ async function request(path: string, options: ApiOptions): Promise<{ res: Respon
       ?? `HTTP ${res.status}`
     throw new ApiError(msg)
   }
-  return { res, text }
+  return res
 }
 
 export async function api<T = unknown>(path: string, options: ApiOptions = {}): Promise<T> {
-  const { text } = await request(path, options)
+  const text = await apiText(path, options)
   let data: unknown
   try { data = text ? JSON.parse(text) : undefined } catch { data = text }
   return data as T
@@ -51,5 +54,5 @@ export async function api<T = unknown>(path: string, options: ApiOptions = {}): 
 
 /** 纯文本接口（日志正文）：原样返回响应文本，不做 JSON 解析 */
 export async function apiText(path: string, options: ApiOptions = {}): Promise<string> {
-  return (await request(path, options)).text
+  return (await apiResponse(path, options)).text()
 }

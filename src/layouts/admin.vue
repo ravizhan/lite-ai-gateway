@@ -45,6 +45,7 @@ const items = computed<NavigationMenuItem[][]>(() => [
     { label: t('nav.dashboard'), icon: 'i-lucide-layout-dashboard', to: '/', exact: true },
     { label: t('nav.providers'), icon: 'i-lucide-cloud', to: '/providers' },
     { label: t('nav.models'), icon: 'i-lucide-coins', to: '/models' },
+    { label: t('nav.fingerprints'), icon: 'i-lucide-fingerprint-pattern', to: '/fingerprints' },
     { label: t('nav.logs'), icon: 'i-lucide-scroll-text', to: '/logs' },
     {
       label: t('nav.mcp'),

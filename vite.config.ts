@@ -22,7 +22,7 @@ export default defineConfig({
           icons: [
             'lucide:activity', 'lucide:blocks', 'lucide:box', 'lucide:check', 'lucide:chevron-down',
             'lucide:chevron-right', 'lucide:cloud', 'lucide:coins', 'lucide:copy', 'lucide:cpu',
-            'lucide:database', 'lucide:database-zap', 'lucide:dollar-sign', 'lucide:eye', 'lucide:folder-open',
+            'lucide:database', 'lucide:database-zap', 'lucide:dollar-sign', 'lucide:eye', 'lucide:fingerprint-pattern', 'lucide:folder-open',
             'lucide:gauge', 'lucide:grip-vertical', 'lucide:hash', 'lucide:key-round', 'lucide:layout-dashboard',
             'lucide:list-tree', 'lucide:log-out', 'lucide:menu', 'lucide:message-square-text', 'lucide:move',
             'lucide:package-open', 'lucide:pencil', 'lucide:plug-zap', 'lucide:plus', 'lucide:radar',

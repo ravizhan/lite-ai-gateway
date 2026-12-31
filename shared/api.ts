@@ -299,6 +299,19 @@ export interface ProviderModelsSyncResult {
   removed: number
 }
 
+/**
+ * GET /api/admin/fingerprints/targets 行：可用于指纹测试的 provider/model 组合。
+ * id 为 models.id；仅启用的 LLM 供应商与其已启用模型，不含任何凭据。
+ */
+export interface FingerprintTarget {
+  id: number
+  provider_id: number
+  provider_name: string
+  model: string
+  alias: string
+  supports_responses: number
+}
+
 export interface McpTestResult {
   ok: boolean
   tools: number

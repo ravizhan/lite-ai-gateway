@@ -1,4 +1,5 @@
 import type { H3 } from 'h3'
+import { registerFingerprints } from './fingerprints.ts'
 import { registerInfo } from './info.ts'
 import { registerKeys } from './keys.ts'
 import { registerLogs } from './logs.ts'
@@ -24,4 +25,5 @@ export function registerAdmin(app: H3): void {
   registerMcp(app)
   registerMcpSearch(app)
   registerSettings(app)
+  registerFingerprints(app)
 }

@@ -12,6 +12,7 @@ export const router = createRouter({
         { path: '', name: 'dashboard', component: () => import('../pages/dashboard.vue') },
         { path: 'providers', name: 'providers', component: () => import('../pages/providers.vue') },
         { path: 'models', name: 'models', component: () => import('../pages/models.vue') },
+        { path: 'fingerprints', name: 'fingerprints', component: () => import('../pages/fingerprints.vue') },
         { path: 'logs', name: 'logs', component: () => import('../pages/logs.vue') },
         { path: 'mcps/servers', name: 'mcp-servers', component: () => import('../pages/mcp/servers.vue') },
         { path: 'mcps/search', name: 'mcp-search', component: () => import('../pages/mcp/search.vue') },
