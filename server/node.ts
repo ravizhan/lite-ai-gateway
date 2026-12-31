@@ -1,5 +1,5 @@
 import { readFile, stat } from 'node:fs/promises'
-import { dirname, join, normalize } from 'node:path'
+import { dirname, extname, join, normalize } from 'node:path'
 import { isSea } from 'node:sea'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
@@ -54,19 +54,57 @@ setLogBodyCompressor((text) =>
 
 const app = await createApp('node')
 
+// serveStatic 只在 getMeta 的 type 缺失时才查它自带的 MIME 表，且默认不带 charset，故在此显式给出。
+const MIME_TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.map': 'application/json; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
+  '.xml': 'application/xml; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.ico': 'image/vnd.microsoft.icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+  '.wasm': 'application/wasm',
+  '.pdf': 'application/pdf',
+}
+
 /**
  * 解析请求路径到磁盘文件：命中实际文件优先；无扩展名的前端路由路径回退 /index.html。
  * getMeta 与 getContents 共用同一判定，避免两者对 fallback 的理解不一致。
  */
-async function resolveAsset(id: string): Promise<{ path: string; size: number; mtime: Date } | null> {
+async function resolveAsset(
+  id: string,
+): Promise<{ path: string; size: number; mtime: Date; type: string } | null> {
   const direct = join(distDir, normalize(id))
   const directStat = await stat(direct).catch(() => null)
-  if (directStat?.isFile()) return { path: direct, size: directStat.size, mtime: directStat.mtime }
+  if (directStat?.isFile()) {
+    return {
+      path: direct,
+      size: directStat.size,
+      mtime: directStat.mtime,
+      type: MIME_TYPES[extname(direct).toLowerCase()] ?? 'application/octet-stream',
+    }
+  }
   if (id.includes('.')) return null
   const indexPath = join(distDir, 'index.html')
   const indexStat = await stat(indexPath).catch(() => null)
   if (!indexStat?.isFile()) return null
-  return { path: indexPath, size: indexStat.size, mtime: indexStat.mtime }
+  return {
+    path: indexPath,
+    size: indexStat.size,
+    mtime: indexStat.mtime,
+    type: MIME_TYPES['.html'],
+  }
 }
 
 // 静态资源：自写 node:fs 后端的 serveStatic，挂在 catch-all 路由（rou3 最低优先级，API 路由先匹配），
@@ -77,7 +115,7 @@ app.all('/**', (event) =>
     fallthrough: false,
     getMeta: async (id) => {
       const asset = await resolveAsset(id)
-      return asset ? { size: asset.size, mtime: asset.mtime } : undefined
+      return asset ? { size: asset.size, mtime: asset.mtime, type: asset.type } : undefined
     },
     getContents: async (id) => {
       const asset = await resolveAsset(id)
